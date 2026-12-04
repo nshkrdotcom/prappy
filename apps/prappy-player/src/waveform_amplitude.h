@@ -26,6 +26,15 @@ struct AmplitudeScale {
 };
 
 struct PeakBin {int64_t start=0,end=0;double lmin=0,lmax=0,rmin=0,rmax=0;};
+inline bool waveformCovers(std::span<const PeakBin> bins,int64_t first,int64_t end){
+    for(const auto& bin:bins){
+        if(bin.end<=first)continue;
+        if(bin.start>first)return false;
+        first=bin.end;
+        if(first>=end)return true;
+    }
+    return false;
+}
 inline std::vector<PeakBin> waveformWithContext(std::span<const PeakBin> saved,std::span<const PeakBin> context,int64_t start,int64_t end){
     std::vector<PeakBin> bins;
     for(auto bin:saved){bin.start=std::max(bin.start,start);bin.end=std::min(bin.end,end);if(bin.start<bin.end)bins.push_back(bin);}
@@ -62,11 +71,25 @@ struct StereoEnvelope {
         return true;
     }
     void fromOverview(std::span<const PeakBin> bins,int64_t first,int64_t end){
-        clear();int64_t previous=first;
+        clear();
+        individual=std::all_of(bins.begin(),bins.end(),[&](const PeakBin& bin){
+            return bin.end<=first||bin.start>=end||
+                (bin.end-bin.start==1&&bin.lmin==bin.lmax&&bin.rmin==bin.rmax);
+        });
+        const PeakBin* previous=nullptr;
+        const auto finish=[&]{
+            if(previous&&!individual)
+                add(static_cast<double>(std::min(end,previous->end)),previous->lmin,previous->lmax,previous->rmin,previous->rmax);
+        };
         for(const auto& bin:bins)if(bin.end>first && bin.start<end){
-            if(!x.empty()&&bin.start>previous){const auto gap=std::numeric_limits<double>::quiet_NaN();add(gap,gap,gap,gap,gap);}
-            add(static_cast<double>(bin.start),bin.lmin,bin.lmax,bin.rmin,bin.rmax);previous=bin.end;
+            if(previous&&bin.start>previous->end){
+                finish();
+                const auto gap=std::numeric_limits<double>::quiet_NaN();add(gap,gap,gap,gap,gap);
+            }
+            add(static_cast<double>(std::max(first,bin.start)),bin.lmin,bin.lmax,bin.rmin,bin.rmax);
+            previous=&bin;
         }
+        finish();
     }
     void project(const AmplitudeScale& scale,StereoEnvelope& output)const{
         output.clear();output.x=x;output.individual=individual;output.peak=peak;

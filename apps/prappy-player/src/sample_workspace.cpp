@@ -125,7 +125,7 @@ void Workspace::loadDetails(bool refresh){
             int level=-12;Frame stride=1;while(prepared::ceilDivPositive(range.end-range.start,stride)>1024){++level;stride*=2;}
             const Frame first=range.start/stride,last=(range.end-1)/stride+1;
             const auto path=endpoint(sourceLibrary)+"/captures/"+capture.at("id").get<std::string>()+"/audio/waveform?source_key="+contextManifest.at("source_key").get<std::string>()+"&timeline="+capture.at("timeline_id").get<std::string>()+"&level="+std::to_string(level)+"&start="+std::to_string(first)+"&count="+std::to_string(last-first);
-            if(path!=contextPath||refresh){contextPath=path;contextBins.clear();++waveformRevision;client->submit({"source-waveform","GET",path,{{"source_key",contextManifest.at("source_key")},{"timeline_id",capture.at("timeline_id")},{"channels",contextManifest.at("channels")},{"start_bin",first},{"bin_count",last-first},{"frames_per_bin",stride},{"level",level},{"overview",false},{"context",true}},generation,{}});}
+            if(path!=contextPath||refresh){contextPath=path;client->submit({"source-waveform","GET",path,{{"source_key",contextManifest.at("source_key")},{"timeline_id",capture.at("timeline_id")},{"channels",contextManifest.at("channels")},{"start_bin",first},{"bin_count",last-first},{"frames_per_bin",stride},{"level",level},{"overview",false},{"context",true}},generation,{}});}
         }
     }
     const auto range=waveformRange(viewportStart,viewportEnd,editor.total);
@@ -566,7 +566,7 @@ void Workspace::process(){
         if(!reply.error.empty()&&tag=="source-waveform"&&reply.request.body.value("overview",false)){
             (reply.request.body.value("context",false)?contextManifest:preparedManifest).erase("waveform");overviewBins.clear();overviewDue=std::chrono::steady_clock::now()+std::chrono::seconds(1);
         }
-        if(!reply.error.empty()&&(tag=="context-descriptor"||(tag=="source-waveform"&&reply.request.body.value("context",false)))){contextPath.clear();contextBins.clear();++waveformRevision;}
+        if(!reply.error.empty()&&(tag=="context-descriptor"||(tag=="source-waveform"&&reply.request.body.value("context",false))))contextPath.clear();
         if(!reply.error.empty()){if(pendingMark&&(tag=="mark-prepared"||tag=="libraries"||tag=="capabilities"))pendingMark->failed=true;notice=reply.error;if(reply.status==409){notice="Conflict: local draft retained. Reload the saved sample or Fork before saving. "+notice;if(tag=="command")for(auto& row:pending)if(row.at("command").at("request_id")==reply.request.body.at("request_id")){row["conflict"]=true;if(row.contains("source"))sampleLibrary.conflict(SourceRef::parse(row.at("source")),row.at("draft_id"),row.at("command").at("request_id"));}persist();}continue;}
         if(tag=="native-save-hash"){
             auto row=std::find_if(pending.begin(),pending.end(),[&](const auto& entry){return entry.at("command").at("request_id")==reply.request.body.at("request_id");});
@@ -851,10 +851,12 @@ void Workspace::waveform(Audio& audio,const std::function<void(const char*,bool)
         const bool changed=envelopeRevision!=waveformRevision || envelopeStart!=first || envelopeEnd!=end || envelopeBudget!=budget;
         if(changed && (settled || envelope.x.empty() || fitAmplitudeNow)){
             const bool frozen=preparedManifest.is_object()&&preparedManifest.value("access_mode",std::string{})=="frozen";
-            auto bins=frozen||!detailBins.empty()?detailBins:overviewBins;
+            auto bins=frozen||waveformCovers(detailBins,first,end)||overviewBins.empty()?detailBins:overviewBins;
             if(frozen){
                 const auto coverage=preparedManifest.at("coverage");const Frame a=coverage.at("start_frame"),b=coverage.at("end_frame");
-                bins=waveformWithContext(bins,contextBins,a,b);
+                const bool contextReady=(first>=a||waveformCovers(contextBins,first,std::min(end,a)))&&
+                    (end<=b||waveformCovers(contextBins,std::max(first,b),end));
+                bins=waveformWithContext(bins,contextReady||overviewBins.empty()?contextBins:overviewBins,a,b);
             }
             envelope.fromOverview(bins,first,end);
             envelopeRevision=waveformRevision;envelopeStart=first;envelopeEnd=end;envelopeBudget=budget;++envelopeBuilds;projectedGain=-1;

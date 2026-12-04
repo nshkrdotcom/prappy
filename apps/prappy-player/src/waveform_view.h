@@ -15,8 +15,13 @@ inline void plotStereo(const char* prefix,const std::vector<double>& x,
     if(x.empty())return;
     const std::string left=std::string(prefix)+" L",right=std::string(prefix)+" R";
     if(samples) {
-        ImPlot::PlotLine(left.c_str(),x.data(),leftMin.data(),static_cast<int>(x.size()));
-        ImPlot::PlotLine(right.c_str(),x.data(),rightMin.data(),static_cast<int>(x.size()));
+        if(x.size()==1){
+            ImPlot::PlotScatter(left.c_str(),x.data(),leftMin.data(),1);
+            ImPlot::PlotScatter(right.c_str(),x.data(),rightMin.data(),1);
+        }else{
+            ImPlot::PlotLine(left.c_str(),x.data(),leftMin.data(),static_cast<int>(x.size()));
+            ImPlot::PlotLine(right.c_str(),x.data(),rightMin.data(),static_cast<int>(x.size()));
+        }
     } else {
         ImPlot::PlotShaded(left.c_str(),x.data(),leftMin.data(),leftMax.data(),static_cast<int>(x.size()));
         ImPlot::PlotShaded(right.c_str(),x.data(),rightMin.data(),rightMax.data(),static_cast<int>(x.size()));

@@ -16,7 +16,16 @@ inline void waveformRenderTests(std::ostream& log) {
         require(offline.size()==1&&offline.front().lmax==.2,"Missing original context hid saved peaks.");
         sampling::StereoEnvelope envelope;const std::vector<sampling::PeakBin> gap{{0,10,-1,1,-1,1},{20,30,-1,1,-1,1}};
         envelope.fromOverview(gap,0,30);
-        require(envelope.x.size()==3&&std::isnan(envelope.x[1]),"Missing waveform data was interpolated as audio.");
+        require(envelope.x.size()==5&&envelope.x[1]==10&&std::isnan(envelope.x[2]),"Missing waveform data was interpolated as audio.");
+        require(!sampling::waveformCovers(gap,5,25)&&sampling::waveformCovers(gap,22,28),
+            "Waveform coverage did not distinguish stale detail from usable bins.");
+        envelope.fromOverview(gap,2,8);
+        require(envelope.x==std::vector<double>{2,8}&&!envelope.individual,
+            "A zoomed viewport inside one overview bin lost its shaded waveform.");
+        const std::vector<sampling::PeakBin> samples{{0,1,.2,.2,-.4,-.4},{1,2,.3,.3,-.5,-.5}};
+        envelope.fromOverview(samples,0,2);
+        require(envelope.individual&&envelope.x==std::vector<double>{0,1}&&envelope.rmin.back()==-.5,
+            "Single-frame peaks must render as stereo sample lines.");
         log<<"PASS saved waveform preserves frozen peaks and adds only outside original context\n";
     }
     struct Canvas {
