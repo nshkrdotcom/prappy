@@ -11,114 +11,29 @@ For other installations, normal state and logs live beside the executable.
 `--evaluation <directory>` and `--window-test <directory>` use the supplied
 state directory instead.
 
-Both configurations now report to `%LOCALAPPDATA%\Prappy\Reports` independently
-of the optional debug log. The application automatically starts a small local
-collector, `PrappyReports.exe`, on **127.0.0.1:19876**. There is no cloud account,
-external collection server, Windows service or Python runtime dependency.
-Sentry Native 0.17.6 uses its external `native` Windows crash handler; its WinHTTP
-transport sends only to this fixed loopback endpoint. Boost.Stacktrace 1.91.0
-retains initial C++ throw locations, including third-party exceptions.
+Both configurations write handled exceptions and ImGui errors directly to
+%LOCALAPPDATA%\Prappy\Reports. Reports include build and session identity,
+original C++ throw locations, recent breadcrumbs and the latest UI phase.
+Completed incidents are pruned on report writes, with a grace period for
+concurrent writes.
 
-Run these from the repository root:
+Run pwsh apps/prappy-player/scripts/inspect-crash.ps1 from the repository root
+to analyze the latest report. Pass -Incident to select a specific report.
 
-```powershell
-Get-Content apps/prappy-player/build/Release/player-debug.log -Tail 80
-pwsh apps/prappy-player/scripts/inspect-crash.ps1
-# Or specify an incident ID/path:
-pwsh apps/prappy-player/scripts/inspect-crash.ps1 -Incident '<incident ID>'
-```
+PrappyReports.exe runs on demand for analysis or manual snapshots. It can
+still analyze archived native dumps with matching symbols. Current builds
+record handled fatal errors, lifecycle data and assertion or terminate markers.
+Automatic native dumps and hang incidents were removed with Sentry Native.
 
-The analyzer uses archived binaries/PDBs, so a rebuild does not invalidate a
-retained incident. Native reports show fault context, all thread stacks, source
-lines and loaded-symbol details. Handled reports show the original throw trace
-and complete exception chain. Hangs are detected after 15 seconds without a UI
-heartbeat; the analyzer resolves the watched thread's blocked source location.
-Intentional modal waits pause the watchdog. Optimized/inlined code can resolve
-to the application's calling line instead of a separate library frame.
+To snapshot a live process, run PrappyReports.exe --snapshot PID NEW_FOLDER.
+Run PrappyReports.exe --analyze FOLDER [ROOT] to analyze the snapshot.
+Snapshots contain process memory and should remain local.
 
-Files under `Reports`:
+The installer verifies package signatures and hashes, preserves user state,
+and archives and removes the retired Sentry helpers from the active install.
+Run scripts/test-crash-reporting.ps1 for the current local reporting probes.
 
-| Path | Contents |
-| --- | --- |
-| `incidents/<ID>/fatal.json` | Handled fatal error: UTC, PID/TID, build/session identity, operation, handler, exception chain and raw/resolved initial throw stack. |
-| `incidents/<ID>/event.json` | Native/handled/ImGui/hang event, module identities and up to 128 recent breadcrumbs. |
-| `incidents/<ID>/crash.dmp` | Native fault context and thread/memory data when a native crash occurred. |
-| `incidents/<ID>/report.envelope` | Exact durable upload, including attachments; acknowledged only after persistence. Retries preserve identical bytes. |
-| `incidents/<ID>/session.json`, `player-build.json`, `emergency.txt`, `phase.txt` | Attached lifecycle/build context, emergency/assertion identity, and the latest UI phase with its thread ID. |
-| `sessions/<ID>/` | Startup and explicit exit status/reason; a pre-opened emergency file supports terminal failures without ordinary logging. |
-| `symbols/<build ID>/` | Exact executable, PDB, reporting helpers and package manifest archived during build. |
-| `sdk-cache/` | SDK persistence/retry store; bounded to 50 cached items/256 MiB. |
-
-Incident retention is 50 reports/1 GiB, always preserving the newly collected
-incident even if it alone exceeds the budget. Normal exits produce no incident
-and do not displace failures. Lifecycle cleanup keeps 100 inactive sessions;
-recent or live sessions are preserved. Symbol cleanup retains the newest ten
-packages plus every package referenced by retained incidents. Unreadable
-metadata stops symbol pruning rather than risking loss of matching symbols.
-Permissions/disk failures are surfaced; evidence cannot be guaranteed if the
-destination itself cannot be written. Reports, dumps and symbols remain local
-and are ignored by Git.
-
-For a deliberate full-memory escalation, capture the still-running player from
-the separate helper process (choose a new output directory):
-
-```powershell
-& apps/prappy-player/build/Release/PrappyReports.exe --snapshot <PID> 'C:\path\to\new-snapshot'
-& apps/prappy-player/build/Release/PrappyReports.exe --analyze 'C:\path\to\new-snapshot' "$env:LOCALAPPDATA\Prappy\Reports"
-```
-
-A live snapshot shows current stacks and full memory, not an implied original
-exception context. Full snapshots are explicitly requested and outside automatic
-incident retention; remove them when no longer needed. Routine collection caps
-envelopes at 64 MiB and uses smaller native dumps. Keep diagnostic archives local:
-process memory can include private data even though debug logs omit credentials.
-
-Routine phase updates use a mapped attachment, not SDK scope mutations (which
-write the SDK database synchronously). Breadcrumb producers enqueue into a
-bounded background queue of 128 entries, with messages capped at 1024 bytes;
-overflow drops the oldest queued entry and records a loss count. SDK breadcrumb
-disk work stays on that worker. A handled fatal event waits at most 500 ms for
-queued breadcrumbs before capture; an immediate native crash can lose pending
-breadcrumbs but still captures its mapped phase and native fault stack. Fatal
-exception records and emergency assertion identity bypass the optional log queue.
-
-Build with `scripts/build.ps1`; reporting sources are fetched once at pinned
-archive hashes by `scripts/reporting-deps.ps1`. Install with
-`scripts/install.ps1` to validate all executable signatures and package hashes,
-archive the replaced package, and preserve player state. The installer stops
-only its local collector, after confirming the player is closed, before replacing
-helper files. Normal launch restarts collection automatically.
-
-The tracked acceptance suite runs in disposable state on loopback port 19877:
-
-```powershell
-pwsh apps/prappy-player/scripts/test-crash-reporting.ps1 -BuildVariant Debug
-pwsh apps/prappy-player/scripts/build.ps1 -Config Release -VariantSuffix Reporting
-pwsh apps/prappy-player/scripts/test-crash-reporting.ps1 -BuildVariant Release-Reporting
-```
-
-It requires original source locations, exception chains, archived-symbol native
-analysis, a simulated SDL device-loss event through the actual D3D renderer (with
-its device-removal HRESULT), ImGui error persistence, hang stacks, a full external snapshot, disabled
-debug-log coverage, visible unwritable-destination failure, idempotent uploads,
-normal/modal waits without false incidents, failure retention over normal restarts
-and a bounded incident count. A locked-file probe requires retryable HTTP 503,
-visible collector health status and successful recovery after unlocking.
-The phase-load probe requires 100,000 UI phase updates with zero process file
-write operations; native probes require the mapped phase attachment and durable
-assertion identity.
-Receipts and copied evidence are under
-`build/reporting-validation/`; synthetic retention probes affect only that store.
-
-The earlier ProcDump monitor from commit `d79336c` is retired. Legacy dumps
-remain under `%LOCALAPPDATA%\Prappy\CrashDumps`; they are not deleted by current
-startup. A legacy `Process termination` dump may be a normal close or handled
-error with no original exception context. The preserved incident below describes
-why this was insufficient. Unexpected OS fail-fast conditions still depend on
-the SDK's WER integration and Windows policy; forced process kills and earlier
-memory corruption cannot be guaranteed to yield an identifiable root cause.
-
-## Reporting audit: 2026-11-11 incident
+## Historical reporting audit: 2026-11-11 incident
 
 ### Subsequent incident at 15:59:51 HST
 

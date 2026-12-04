@@ -10,12 +10,12 @@ $source=[IO.Path]::GetFullPath((Join-Path $app "build/$variant"))
 $target=[IO.Path]::GetFullPath($Destination)
 $manifest=Get-Content -LiteralPath "$source/player-build.json" -Raw | ConvertFrom-Json
 if($manifest.configuration -ne $Config){throw 'Build configuration does not match install request.'}
-$names=@('PrappyPlayer.exe','PrappyPlayer.pdb','PrappyPlayer.ico','PrappyReports.exe','PrappyReports.pdb','sentry-crash.exe','sentry-wer.dll')
+$names=@('PrappyPlayer.exe','PrappyPlayer.pdb','PrappyPlayer.ico','PrappyReports.exe','PrappyReports.pdb')
 foreach($name in $names){
     if((Get-FileHash -LiteralPath "$source/$name").Hash -ne $manifest.files.$name){throw "Package hash mismatch: $name"}
 }
 if((Get-AuthenticodeSignature -LiteralPath "$source/PrappyPlayer.exe").Status -ne 'Valid'){throw 'Player signature invalid.'}
-foreach($name in @('PrappyReports.exe','sentry-crash.exe','sentry-wer.dll')){if((Get-AuthenticodeSignature -LiteralPath "$source/$name").Status -ne 'Valid'){throw "Invalid reporting component signature: $name"}}
+if((Get-AuthenticodeSignature -LiteralPath "$source/PrappyReports.exe").Status -ne 'Valid'){throw 'Invalid report analyzer signature.'}
 if($source -eq $target){Write-Host "Verified $Config package already at $target."; return}
 if(Get-Process PrappyPlayer -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq "$target\PrappyPlayer.exe" -or $_.Path -eq "$target/PrappyPlayer.exe"}){
     throw 'Close the installed player before replacing its executable; user process was not signalled.'
@@ -39,10 +39,11 @@ foreach($name in @($names)+@('player-build.json')){
 foreach($name in $names){Copy-Item -LiteralPath "$source/$name" -Destination $target -Force}
 foreach($name in @('fonts','licenses')){Copy-Item -LiteralPath "$source/$name" -Destination $target -Recurse -Force}
 Copy-Item -LiteralPath "$source/player-build.json" -Destination $target -Force
-if(Test-Path -LiteralPath "$target/procdump64.exe"){
+foreach($retired in @('procdump64.exe','sentry-crash.exe','sentry-wer.dll','licenses/sentry-native.txt','licenses/sentry-jsmn.txt','licenses/sentry-mpack.txt','licenses/sentry-stb_sprintf.txt')){
+    if(!(Test-Path -LiteralPath "$target/$retired")){continue}
     $null=New-Item -ItemType Directory -Force $archive
-    Copy-Item -LiteralPath "$target/procdump64.exe" -Destination $archive
-    Remove-Item -LiteralPath "$target/procdump64.exe"
+    Copy-Item -LiteralPath "$target/$retired" -Destination $archive
+    Remove-Item -LiteralPath "$target/$retired"
 }
 foreach($name in $names){
     if((Get-FileHash -LiteralPath "$target/$name").Hash -ne $manifest.files.$name){throw "Installed hash mismatch: $name"}

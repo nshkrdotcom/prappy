@@ -41,7 +41,7 @@ if ($Asan) {
 if (Test-Path -LiteralPath "$env:USERPROFILE/.config/prappy/development-signing.json") {
     & "$PSScriptRoot/sign-development.ps1" -BuildDirectory $build
 }
-$packageFiles=@('PrappyPlayer.exe','PrappyPlayer.pdb','PrappyPlayer.ico','PrappyReports.exe','PrappyReports.pdb','sentry-crash.exe','sentry-wer.dll')
+$packageFiles=@('PrappyPlayer.exe','PrappyPlayer.pdb','PrappyPlayer.ico','PrappyReports.exe','PrappyReports.pdb')
 $hashes=[ordered]@{}
 foreach($name in $packageFiles) {
     $hashes[$name]=(Get-FileHash -LiteralPath (Join-Path $build $name) -Algorithm SHA256).Hash
@@ -50,7 +50,7 @@ $buildCommit=(& git -C $app rev-parse HEAD)
 $buildDirty=[bool](& git -C $app status --porcelain)
 $identity=[ordered]@{configuration=$Config;commit=$buildCommit;source_dirty=$buildDirty;files=$hashes}|ConvertTo-Json -Compress -Depth 4
 $buildId=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($identity))).ToLowerInvariant()
-[ordered]@{build_id=$buildId;configuration=$Config;commit=$buildCommit;source_dirty=$buildDirty;reporting=@{sdk='sentry-native 0.17.6';exception_traces='boost 1.91.0';collector='http://127.0.0.1:19876'};files=$hashes} |
+[ordered]@{build_id=$buildId;configuration=$Config;commit=$buildCommit;source_dirty=$buildDirty;reporting=@{exception_traces='boost 1.91.0'};files=$hashes} |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $build 'player-build.json') -Encoding utf8
 $symbolArchive=Join-Path $env:LOCALAPPDATA "Prappy/Reports/symbols/$buildId"
 $null=New-Item -ItemType Directory -Force -Path $symbolArchive

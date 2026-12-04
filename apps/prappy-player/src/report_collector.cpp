@@ -1,5 +1,3 @@
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
 #include <dbgeng.h>
 #include <dbghelp.h>
@@ -15,7 +13,6 @@
 namespace fs=std::filesystem;
 using Json=nlohmann::json;
 namespace {
-constexpr size_t MaxEnvelope=64*1024*1024;
 struct StorageError:std::runtime_error{using std::runtime_error::runtime_error;};
 struct UniqueHandle {
     HANDLE handle=INVALID_HANDLE_VALUE;
@@ -24,18 +21,6 @@ struct UniqueHandle {
     UniqueHandle(const UniqueHandle&)=delete;UniqueHandle& operator=(const UniqueHandle&)=delete;
     HANDLE get()const noexcept{return handle;}
     bool valid()const noexcept{return handle&&handle!=INVALID_HANDLE_VALUE;}
-};
-struct UniqueSocket {
-    SOCKET handle=INVALID_SOCKET;
-    explicit UniqueSocket(SOCKET value=INVALID_SOCKET)noexcept:handle(value){}
-    ~UniqueSocket(){if(handle!=INVALID_SOCKET)closesocket(handle);}
-    UniqueSocket(const UniqueSocket&)=delete;UniqueSocket& operator=(const UniqueSocket&)=delete;
-    SOCKET get()const noexcept{return handle;}
-};
-struct WinsockSession {
-    bool active=false;
-    explicit WinsockSession(WSADATA& data):active(WSAStartup(MAKEWORD(2,2),&data)==0){}
-    ~WinsockSession(){if(active)WSACleanup();}
 };
 struct MappedDump {
     UniqueHandle file,mapping;
@@ -71,101 +56,6 @@ void write(const fs::path& p,const std::string& bytes){
     if(!file.valid())throw StorageError("Cannot create report file.");
     DWORD count=0;const bool success=WriteFile(file.get(),bytes.data(),static_cast<DWORD>(bytes.size()),&count,nullptr)&&count==bytes.size()&&FlushFileBuffers(file.get());
     if(!success)throw StorageError("Cannot persist report file.");
-}
-std::string identity(const std::string& envelope){
-    auto h=Json::parse(envelope.substr(0,envelope.find('\n')));
-    auto id=h.value("event_id",std::string{});
-    id.erase(std::remove(id.begin(),id.end(),'-'),id.end());
-    if(id.size()!=32||id.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos)throw std::runtime_error("Invalid event identity.");
-    return id;
-}
-void extract(const fs::path& folder,const std::string& envelope){
-    size_t offset=envelope.find('\n')+1;int attachment=0;
-    while(offset<envelope.size()){
-        const auto end=envelope.find('\n',offset);if(end==std::string::npos)break;
-        const auto item=Json::parse(envelope.substr(offset,end-offset));offset=end+1;
-        auto size=item.value("length",size_t{});
-        if(!item.contains("length")){const auto next=envelope.find('\n',offset);size=(next==std::string::npos?envelope.size():next)-offset;}
-        if(size>envelope.size()-offset)throw std::runtime_error("Truncated envelope.");
-        const auto type=item.value("type",std::string{});
-        if(type=="event")write(folder/"event.json",envelope.substr(offset,size));
-        else if(type=="attachment"){
-            const bool dump=item.value("attachment_type",std::string{})=="event.minidump";
-            const auto name=item.value("filename",std::string{});
-            const bool known=name=="session.json"||name=="player-build.json"||name=="emergency.txt"||name=="phase.txt";
-            write(folder/(dump?"crash.dmp":known?name:"attachment-"+std::to_string(++attachment)+".bin"),envelope.substr(offset,size));
-        }
-        offset+=size;if(offset<envelope.size()&&envelope[offset]=='\n')++offset;
-    }
-}
-void prune(const fs::path& incidents,const fs::path& keep){
-    std::vector<fs::directory_entry> entries;uintmax_t bytes=0;
-    for(const auto& e:fs::directory_iterator(incidents))if(e.is_directory()&&!e.is_symlink()){
-        if(e.path()!=keep)entries.push_back(e);for(const auto& file:fs::directory_iterator(e.path()))if(file.is_regular_file())bytes+=file.file_size();
-    }
-    std::sort(entries.begin(),entries.end(),[](const auto& a,const auto& b){return a.last_write_time()<b.last_write_time();});
-    for(size_t i=0;i<entries.size()&&(entries.size()+1-i>50||bytes>1024ULL*1024*1024);++i){
-        uintmax_t size=0;for(const auto& f:fs::directory_iterator(entries[i].path()))if(f.is_regular_file())size+=f.file_size();
-        fs::remove_all(entries[i].path());bytes-=std::min(bytes,size);
-    }
-}
-void reply(SOCKET socket,int status,const std::string& body){
-    const auto response="HTTP/1.1 "+std::to_string(status)+(status==200?" OK":" Error")+"\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "+std::to_string(body.size())+"\r\n\r\n"+body;
-    size_t sent=0;while(sent<response.size()){const auto n=send(socket,response.data()+sent,static_cast<int>(response.size()-sent),0);if(n<=0)break;sent+=n;}
-}
-int serve(const fs::path& root,unsigned short port){
-    const auto name=L"Local\\PrappyReports-"+std::to_wstring(port);
-    UniqueHandle singleton(CreateMutexW(nullptr,FALSE,(name+L"-mutex").c_str()));
-    if(!singleton.valid())return 2;
-    if(GetLastError()==ERROR_ALREADY_EXISTS)return 0;
-    WSADATA data{};WinsockSession session(data);if(!session.active)return 3;
-    UniqueSocket listener(socket(AF_INET,SOCK_STREAM,IPPROTO_TCP));
-    if(listener.get()==INVALID_SOCKET)return 4;
-    BOOL exclusive=TRUE;
-    setsockopt(listener.get(),SOL_SOCKET,SO_EXCLUSIVEADDRUSE,reinterpret_cast<const char*>(&exclusive),sizeof(exclusive));
-    sockaddr_in address{};address.sin_family=AF_INET;address.sin_port=htons(port);address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-    if(bind(listener.get(),reinterpret_cast<sockaddr*>(&address),sizeof(address))||listen(listener.get(),8))return 4;
-    fs::create_directories(root/"incidents");
-    UniqueHandle ready(CreateEventW(nullptr,TRUE,FALSE,(name+L"-ready").c_str()));
-    if(!ready.valid())throw StorageError("Cannot create collector readiness event.");
-    SetEvent(ready.get());
-    bool stopping=false;std::string lastError;
-    while(!stopping){
-        UniqueSocket client(accept(listener.get(),nullptr,nullptr));if(client.get()==INVALID_SOCKET)break;
-        DWORD timeout=5000;setsockopt(client.get(),SOL_SOCKET,SO_RCVTIMEO,reinterpret_cast<const char*>(&timeout),sizeof(timeout));
-        setsockopt(client.get(),SOL_SOCKET,SO_SNDTIMEO,reinterpret_cast<const char*>(&timeout),sizeof(timeout));
-        try{
-            std::string request;char buffer[16384];size_t headers=std::string::npos;
-            while((headers=request.find("\r\n\r\n"))==std::string::npos){
-                const int n=recv(client.get(),buffer,sizeof(buffer),0);if(n<=0)throw std::runtime_error("Incomplete HTTP headers.");request.append(buffer,n);
-                if(request.size()>32768)throw std::runtime_error("HTTP headers too large.");
-            }
-            if(request.starts_with("GET /health ")){const auto path=root.u8string();reply(client.get(),200,Json{{"root",std::string(path.begin(),path.end())},{"version",1},{"last_error",lastError}}.dump());continue;}
-            if(request.starts_with("POST /shutdown ")){reply(client.get(),200,"{}");stopping=true;continue;}
-            if(!request.starts_with("POST /api/1/envelope/ "))throw std::runtime_error("Unsupported collector endpoint.");
-            auto head=request.substr(0,headers);std::transform(head.begin(),head.end(),head.begin(),[](unsigned char c){return static_cast<char>(tolower(c));});
-            const auto marker=head.find("\r\ncontent-length:");if(marker==std::string::npos)throw std::runtime_error("Content-Length required.");
-            const auto length=std::stoull(head.substr(marker+17));if(length>MaxEnvelope)throw std::runtime_error("Envelope too large.");
-            std::string envelope=request.substr(headers+4);
-            while(envelope.size()<length){const auto n=recv(client.get(),buffer,static_cast<int>(std::min(sizeof(buffer),length-envelope.size())),0);if(n<=0)throw std::runtime_error("Incomplete envelope.");envelope.append(buffer,n);}
-            envelope.resize(static_cast<size_t>(length));
-            const auto id=identity(envelope);const auto folder=root/"incidents"/id;fs::create_directories(folder);
-            if(fs::exists(folder/"report.envelope")){
-                if(read(folder/"report.envelope")!=envelope)throw std::runtime_error("Incident identity already belongs to different report bytes.");
-                extract(folder,envelope);lastError.clear();reply(client.get(),200,Json{{"id",id}}.dump());continue;
-            }
-            // Acknowledge only after the exact envelope is safely on disk.
-            write(folder/"report.envelope.tmp",envelope);
-            if(!MoveFileExW((folder/"report.envelope.tmp").c_str(),(folder/"report.envelope").c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw StorageError("Cannot commit envelope.");
-            extract(folder,envelope);
-            try{prune(root/"incidents",folder);}catch(...){/* retention must not reject an accepted incident */}
-            lastError.clear();
-            reply(client.get(),200,Json{{"id",id}}.dump());
-        }catch(const StorageError& e){lastError=e.what();reply(client.get(),503,Json{{"error",lastError}}.dump());}
-        catch(const fs::filesystem_error& e){lastError=e.what();reply(client.get(),503,Json{{"error",lastError}}.dump());}
-        catch(const std::exception& e){reply(client.get(),400,Json{{"error",e.what()}}.dump());}
-    }
-    ResetEvent(ready.get());return 0;
 }
 struct Sink final:IDebugOutputCallbacks {
     bool quiet=true;
@@ -291,11 +181,10 @@ int snapshot(DWORD pid,const fs::path& folder){
 }
 int wmain(int argc,wchar_t** argv){
     try{
-        if(argc==4&&std::wstring(argv[1])==L"--serve")return serve(fs::absolute(argv[2]),static_cast<unsigned short>(std::stoul(argv[3])));
         if(argc==4&&std::wstring(argv[1])==L"--snapshot")return snapshot(static_cast<DWORD>(std::stoul(argv[2])),fs::absolute(argv[3]));
         if(argc>=3&&std::wstring(argv[1])==L"--analyze"){
             const auto folder=fs::absolute(argv[2]);return analyze(folder,argc==4?fs::absolute(argv[3]):folder.parent_path().parent_path());
         }
-        std::cerr<<"PrappyReports --serve ROOT PORT | --analyze INCIDENT [ROOT] | --snapshot PID NEW_FOLDER\n";return 2;
+        std::cerr<<"PrappyReports --analyze INCIDENT [ROOT] | --snapshot PID NEW_FOLDER\n";return 2;
     }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }

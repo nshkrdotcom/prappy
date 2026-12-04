@@ -596,7 +596,6 @@ int runPlayer(HINSTANCE instance,std::chrono::steady_clock::time_point entered) 
             if(!scan.running())persistence=std::min(persistence,nextCatalogRefresh);
             SDL_Event event{};
             reporting::phase("UI events");
-            reporting::heartbeat();
             auto eventWait=schedule.wait(now, visibleWindow, animate, windowTest && uiProbe.pollCommands, scan.running(), persistence);
             if(eventWait<0||eventWait>1000)eventWait=1000;
             bool received = SDL_WaitEventTimeout(&event,eventWait);
@@ -1223,9 +1222,7 @@ int runPlayer(HINSTANCE instance,std::chrono::steady_clock::time_point entered) 
         if (preferenceRevision != savedPreferences)
             stateio::write(stateDirectory / "player-ui.txt", preferences.serialize());
         if (historyFile.writable && history.revision != historyFile.saved && !historyFile.notice.empty()) {
-            reporting::pauseHang();
             MessageBoxA(hwnd, historyFile.notice.c_str(), "Prappy Player: history was not saved", MB_OK | MB_ICONWARNING);
-            reporting::heartbeat();
         }
     } catch (const std::exception& e) {
         reporting::fatal("runPlayer");

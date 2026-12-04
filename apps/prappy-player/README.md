@@ -54,11 +54,9 @@ executables and their independent MPV oracle live under `build/Release/tests/`;
 they are excluded from the player runtime.
 
 Debug and Release both include fatal reporting independent of `debug_log`.
-Sentry Native runs its Windows crash handler outside the player; Boost.Stacktrace
-retains C++ throw locations. The automatically started `PrappyReports.exe` collector
-listens only on `127.0.0.1:19876` and saves reports to
-`%LOCALAPPDATA%/Prappy/Reports/incidents`. No cloud account or external upload is
-used. Keep `PrappyReports.exe`, `sentry-crash.exe` and `sentry-wer.dll` with the app.
+Boost.Stacktrace
+retains C++ throw locations. The player saves reports directly to the local store.
+Keep `PrappyReports.exe` for on-demand analysis and snapshots.
 Normal exits produce no crash incident. The build archives exact binaries and
 PDBs by package identity; ordinary restarts do not discard the last failure.
 Run `pwsh scripts/inspect-crash.ps1` for the latest report and source frames.

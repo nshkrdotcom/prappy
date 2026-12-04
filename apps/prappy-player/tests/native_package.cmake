@@ -1,7 +1,7 @@
 if(NOT EXISTS "${PLAYER_DIRECTORY}/PrappyPlayer.exe")
   message(FATAL_ERROR "Build the native player before checking its package")
 endif()
-foreach(required IN ITEMS PrappyPlayer.pdb PrappyReports.exe PrappyReports.pdb sentry-crash.exe sentry-wer.dll licenses/sentry-native.txt licenses/boost.txt licenses/sentry-jsmn.txt licenses/sentry-mpack.txt licenses/sentry-stb_sprintf.txt)
+foreach(required IN ITEMS PrappyPlayer.pdb PrappyReports.exe PrappyReports.pdb licenses/boost.txt)
   if(NOT EXISTS "${PLAYER_DIRECTORY}/${required}")
     message(FATAL_ERROR "Missing reporting package component: ${required}")
   endif()
