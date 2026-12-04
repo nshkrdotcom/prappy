@@ -22,6 +22,29 @@ struct WorkspaceReadinessTests {
         const Json valid={{"capture",originalCapture},{"timeline_id",originalCapture.at("timeline_id")},
             {"sample_rate",workspace.rate},{"frame_count",workspace.editor.total},{"channels",2},{"sample_format","float32"},{"source_key",std::string(64,'a')}};
         workspace.preparedManifest=valid;require(workspace.audioCoverage().has_value());reject(); // Descriptor alone is not a playback owner.
+        const auto recordingEndpoint=workspace.audioEndpoint();
+        const Span saved{originalSpan.start+10,originalSpan.end-10};
+        workspace.region={{"id","saved"},{"revision",1},
+                          {"span",{{"start_frame",saved.start},{"end_frame",saved.end}}}};
+        workspace.editor.change(saved);
+        const auto frozenEndpoint=workspace.audioEndpoint();
+        require(frozenEndpoint!=recordingEndpoint);
+        workspace.descriptorPath=frozenEndpoint;
+        workspace.preparedManifest["coverage"]={{"start_frame",saved.start},{"end_frame",saved.end}};
+        require(workspace.audioCoverage()==saved);
+        for(const Span extended:{Span{originalSpan.start,saved.end},Span{saved.start,originalSpan.end},originalSpan}){
+            workspace.editor.change(extended);
+            require(workspace.audioEndpoint()==recordingEndpoint&&!workspace.audioCoverage());
+            workspace.descriptorPath=recordingEndpoint;
+            workspace.preparedManifest=valid;
+            workspace.transport.range=extended;
+            require(workspace.monitorRange()==extended&&workspace.region.at("revision")==1);
+            workspace.descriptorPath=frozenEndpoint;
+            workspace.preparedManifest["coverage"]={{"start_frame",saved.start},{"end_frame",saved.end}};
+        }
+        workspace.editor.reset(workspace.editor.total,originalSpan);
+        workspace.region=nullptr;
+        workspace.descriptorPath=recordingEndpoint;
         for(const auto& field:{"timeline_id","sample_rate","frame_count"}){
             workspace.preparedManifest=valid;workspace.preparedManifest[field]=nullptr;require(!workspace.audioCoverage());reject();
         }

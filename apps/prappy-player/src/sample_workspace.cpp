@@ -95,7 +95,12 @@ void Workspace::openCapture(Json item,std::optional<Span> selected,std::optional
     if(!savedAudio.is_null())chooseRegion(savedAudio);else loadDetails();fetchSourceRegions();draftDirty=true;persistDue=std::chrono::steady_clock::now();
 }
 std::string Workspace::audioEndpoint()const{
-    if(!region.is_null())return endpoint(sourceLibrary)+"/regions/"+region.at("id").get<std::string>()+"/revisions/"+std::to_string(region.at("revision").get<int>())+"/audio";
+    if(!region.is_null()){
+        const auto& saved=region.at("span");
+        if(editor.span.start>=saved.at("start_frame").get<Frame>() &&
+           editor.span.end<=saved.at("end_frame").get<Frame>())
+            return endpoint(sourceLibrary)+"/regions/"+region.at("id").get<std::string>()+"/revisions/"+std::to_string(region.at("revision").get<int>())+"/audio";
+    }
     return endpoint(sourceLibrary)+"/captures/"+capture.at("id").get<std::string>()+"/audio";
 }
 void Workspace::loadDetails(bool refresh){
@@ -254,8 +259,9 @@ void Workspace::activateDraft(const std::string& id,bool fetch){
     fields=a.value("fields",Json::object());editedFacets=a.value("edited_facets",Json::array()).get<std::set<std::string>>();
     metadata=a.value("metadata",Json::object());metadataTarget=a.value("metadata_target",std::string{});
     metadataTargetRevision=a.value("metadata_target_revision",1);metadataRevision=a.value("metadata_revision",0);
+    const auto savedSpan=d.baseline?d.baseline->span:d.value.span;
     region=d.region?Json{{"id",d.region->id},{"revision",d.region->revision},{"capture_id",sourceRef().capture},{"timeline_id",sourceRef().timeline},
-        {"name",regionName},{"kind",kind},{"span",{{"start_frame",d.value.span.start},{"end_frame",d.value.span.end}}}}:Json();
+        {"name",regionName},{"kind",kind},{"span",{{"start_frame",savedSpan.start},{"end_frame",savedSpan.end}}}}:Json();
     viewportStart=static_cast<double>(std::max<Frame>(0,editor.span.start-rate));viewportEnd=static_cast<double>(std::min(editor.total,editor.span.end+rate));
     fit=true;transport.range=transport.bounds(editor.span,editor.total);transport.cursor=transport.range.start;
     if(fetch){if(nativeSession&&!nativeSession->covers(editor.span.start,editor.span.end))closeNativeSession();loadDetails();}draftDirty=true;
@@ -479,8 +485,13 @@ void Workspace::resetNativeSession(){
 void Workspace::beginAudition(Audio& audio,BoundaryCheck check,std::optional<Frame> cue,bool paused){
     if(capture.is_null())return;
     if(!client)connect();
-    if(!audioReady()){stopTransport(false);notice="Audio is not ready for this source. Your draft is retained; try Play when loading finishes.";return;}
     if(!selectionDefined&&transport.scope!=PlaybackScope::Recording){notice="Choose or create a sample first.";return;}
+    if(descriptorPath!=audioEndpoint()){
+        pendingAudition=AuditionRequest{audioEndpoint(),editor.span,check,cue,paused};
+        loadDetails();
+        return;
+    }
+    if(!audioReady()){stopTransport(false);notice="Audio is not ready for this source. Your draft is retained; try Play when loading finishes.";return;}
     try{
     audio.setPaused(true);stopTransport();auditionChunks=0;transport.boundary=check;auditionSelection=editor.span;
     transport.range=transport.bounds(editor.span,editor.total);transport.range=monitorRange();
@@ -493,9 +504,9 @@ void Workspace::toggleTransport(Audio& audio){
     if(!audioReady()){
         if(pendingAudition){pendingAudition.reset();notice="Playback request cancelled.";return;}
         if(capture.is_object()){
-            pendingAudition=std::make_pair(audioEndpoint(),editor.span);
+            pendingAudition=AuditionRequest{audioEndpoint(),editor.span,BoundaryCheck::None,transport.cursor,false};
             notice="Waiting for this audio. Your draft is available.";
-            if(connectionAttempted&&preparedManifest.is_null()&&!connectionReady)loadDetails();
+            if(descriptorPath!=audioEndpoint()||(connectionAttempted&&preparedManifest.is_null()&&!connectionReady))loadDetails();
         }
         return;
     }
@@ -518,7 +529,7 @@ void Workspace::seekTransport(Audio& audio,Frame frame){
 void Workspace::playbackOverlay(){
     const auto bounds=ImPlot::GetPlotLimits();auto draw=ImPlot::GetPlotDrawList();
     ImPlot::PushPlotClipRect();
-    if(transport.engaged()&&transport.range!=editor.span){
+    if(transport.engaged()&&auditionSelection==editor.span&&transport.range!=editor.span){
         draw->AddRectFilled(ImPlot::PlotToPixels(static_cast<double>(transport.range.start),bounds.Y.Max),ImPlot::PlotToPixels(static_cast<double>(transport.range.end),bounds.Y.Min),IM_COL32(100,155,235,18));
     }
     const auto first=ImPlot::PlotToPixels(static_cast<double>(editor.span.start),bounds.Y.Max),last=ImPlot::PlotToPixels(static_cast<double>(editor.span.end),bounds.Y.Min);
@@ -730,11 +741,12 @@ void Workspace::tick(Audio& audio){
         if(open&&pendingMark&&incomingPlayback)incomingPlayback->tick();
         process();
         if(pendingAudition){
-            if(!open||capture.is_null()||pendingAudition->first!=audioEndpoint()||pendingAudition->second!=editor.span)
+            if(!open||capture.is_null()||pendingAudition->endpoint!=audioEndpoint()||pendingAudition->selection!=editor.span)
                 pendingAudition.reset();
             else if(audioReady()&&nativePlayback->state().loaded){
+                const auto request=*pendingAudition;
                 pendingAudition.reset();
-                toggleTransport(audio);
+                beginAudition(audio,request.boundary,request.cue,request.paused);
             }
         }
         if(open&&pendingMark)submitMark();
@@ -752,7 +764,17 @@ void Workspace::tick(Audio& audio){
                 transport.state=state.finished?PlaybackState::Stopped:state.paused?PlaybackState::Paused:state.buffering?PlaybackState::Buffering:PlaybackState::Playing;
             }
         }
-        if(!capture.is_null() && transport.engaged() && editor.span!=auditionSelection && transport.scope!=PlaybackScope::Recording && !ImGui::IsMouseDown(0))beginAudition(audio,transport.boundary,{},transport.state==PlaybackState::Paused);
+        const bool dragging=ImGui::GetCurrentContext()&&ImGui::IsMouseDown(0);
+        if(open&&!capture.is_null()&&!pendingMark&&connectionReady&&!dragging){
+            if(transport.engaged()&&editor.span!=auditionSelection&&transport.scope!=PlaybackScope::Recording)
+                beginAudition(audio,transport.boundary,{},transport.state==PlaybackState::Paused);
+            else if(descriptorPath!=audioEndpoint())
+                loadDetails();
+            if(!transport.engaged()&&!pendingAudition){
+                transport.range=transport.bounds(editor.span,editor.total);
+                transport.cursor=std::clamp(transport.cursor,transport.range.start,transport.range.end-1);
+            }
+        }
         if(transport.follow&&animating()){
             const auto width=viewportEnd-viewportStart;
             if(transport.cursor<viewportStart||transport.cursor>viewportEnd){viewportStart=static_cast<double>(std::max<Frame>(0,transport.cursor-static_cast<Frame>(width*.1)));viewportEnd=std::min(static_cast<double>(editor.total),viewportStart+width);fit=true;detailDue=std::chrono::steady_clock::now();}
