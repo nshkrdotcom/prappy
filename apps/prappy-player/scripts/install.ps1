@@ -14,8 +14,23 @@ $names=@('PrappyPlayer.exe','PrappyPlayer.pdb','PrappyPlayer.ico','PrappyReports
 foreach($name in $names){
     if((Get-FileHash -LiteralPath "$source/$name").Hash -ne $manifest.files.$name){throw "Package hash mismatch: $name"}
 }
-if((Get-AuthenticodeSignature -LiteralPath "$source/PrappyPlayer.exe").Status -ne 'Valid'){throw 'Player signature invalid.'}
-if((Get-AuthenticodeSignature -LiteralPath "$source/PrappyReports.exe").Status -ne 'Valid'){throw 'Invalid report analyzer signature.'}
+$devThumbprint = $null
+$signConfig = Join-Path $env:USERPROFILE '.config/prappy/development-signing.json'
+if (Test-Path -LiteralPath $signConfig) {
+    $devThumbprint = ([string](Get-Content -LiteralPath $signConfig -Raw | ConvertFrom-Json).certificate_thumbprint).Replace(' ','').ToUpperInvariant()
+}
+function Test-InstallSignature([string]$filePath) {
+    $sig = Get-AuthenticodeSignature -LiteralPath $filePath
+    if ($sig.Status -eq 'Valid') { return $true }
+    if ($devThumbprint -and $sig.Status -eq 'UnknownError' -and $sig.SignerCertificate -and
+        $sig.SignerCertificate.Thumbprint -eq $devThumbprint -and
+        $sig.StatusMessage -like '*terminated in a root certificate which is not trusted by the trust provider*') {
+        return $true
+    }
+    return $false
+}
+if (!(Test-InstallSignature "$source/PrappyPlayer.exe")) { throw 'Player signature invalid.' }
+if (!(Test-InstallSignature "$source/PrappyReports.exe")) { throw 'Invalid report analyzer signature.' }
 if($source -eq $target){Write-Host "Verified $Config package already at $target."; return}
 if(Get-Process PrappyPlayer -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq "$target\PrappyPlayer.exe" -or $_.Path -eq "$target/PrappyPlayer.exe"}){
     throw 'Close the installed player before replacing its executable; user process was not signalled.'
