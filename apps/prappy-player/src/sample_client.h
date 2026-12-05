@@ -48,6 +48,7 @@ struct Reply {
     std::shared_ptr<const prepared::Block> preparedPcm;
     std::string error;
     int status = 0;
+    bool retryableTransportFailure = false;
     std::string catalogValidator;
 };
 Reply perform(const Connection&, const Request&, std::stop_token = {});

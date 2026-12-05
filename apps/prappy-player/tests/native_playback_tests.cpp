@@ -364,11 +364,20 @@ int main(int argc,char** argv){
             {"capture",{{"id",capture},{"blob_sha256",sha}}}};
         if(channels==5)description["channel_order"]={"FL","FR","FC","SL","SR"};
         const auto signal=[](Frame frame,int channel){return static_cast<float>(((static_cast<uint64_t>(frame)*1664525+1013904223+channel*71237)%65536)/131072.-.25);};
+        const bool testRetry=mode==0&&origin==0&&!looping;
+        auto interrupted=std::make_shared<std::atomic<bool>>(false);
         Client::Transport transport=[=](const Connection&,const Request& request,std::stop_token){
             Reply reply;reply.status=200;
             if(request.tag=="source-descriptor")reply.body=description;
             else if(request.tag=="source-pcm"){
-                const Frame first=request.body.at("origin_frame"),count=request.body.at("frame_count");std::vector<std::byte> bytes(static_cast<size_t>(count)*channels*4);
+                const Frame first=request.body.at("origin_frame"),count=request.body.at("frame_count");
+                if(testRetry&&first>origin&&!interrupted->exchange(true)){
+                    reply.status=0;
+                    reply.error="Backend connection failed: 12152";
+                    reply.retryableTransportFailure=true;
+                    return reply;
+                }
+                std::vector<std::byte> bytes(static_cast<size_t>(count)*channels*4);
                 for(Frame i=0;i<count;++i)for(int c=0;c<channels;++c){float value=signal(first+i,c);std::memcpy(bytes.data()+static_cast<size_t>(i*channels+c)*4,&value,4);}
                 reply.preparedPcm=std::make_shared<Block>(NativeTimeline{rate,channels,total,SampleType::Float32},first,count,std::move(bytes));reply.body={{"decoder_epoch","digital"}};
             }else reply.body={{"active",true}};
@@ -394,6 +403,7 @@ int main(int argc,char** argv){
         if(looping){player.start({origin,origin+loopFrames},origin,true,true);player.loop(false);player.loop(true);}
         player.gain(.5f);player.pause(false);
         until(player,[&]{return looping?player.state().submitted>=rate*2:player.state().finished;});
+        if(testRetry)require(interrupted->load(),"PCM retry test did not interrupt a subsequent audio block");
         player.pause(true);
         require(SDL_SetAudioPostmixCallback(player.device(),nullptr,nullptr),"Cannot detach digital output capture");
         require(captureOutput.rate==(mode==2?48000:rate)&&captureOutput.channels>=1,"Digital test did not use the expected output domain");
