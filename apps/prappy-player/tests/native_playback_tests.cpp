@@ -321,6 +321,38 @@ int main(int argc,char** argv){
             occupied.reset();until(player,[&]{return player.state().loaded;});
             require(memory.used()<=memory.limit(),"Retried read exceeded its shared budget");
         }
+        if(rate==44100&&kind==SampleType::Float32){
+            for(const bool replaceTrack:{false,true}){
+                auto failures=std::make_shared<std::atomic<int>>(0);
+                auto leaseFailures=std::make_shared<std::atomic<int>>(0);
+                Client::Transport unavailable=[=](const Connection& c,const Request& request,std::stop_token stop){
+                    if(request.tag=="source-session"){
+                        ++*leaseFailures;
+                        Reply reply;reply.status=503;reply.error="Lease service unavailable";return reply;
+                    }
+                    if(request.tag=="source-pcm"&&request.body.at("origin_frame")==rate*3){
+                        ++*failures;
+                        Reply reply;reply.status=503;reply.error="Source temporarily unavailable";return reply;
+                    }
+                    return transport(c,request,stop);
+                };
+                SDL_SetHint(SDL_HINT_AUDIO_DUMMY_TIMESCALE,"0.1");
+                NativePlayback player(connection,memory,[]{},unavailable);
+                player.load("/original/audio",capture,sha,false,0);
+                until(player,[&]{return player.state().buffering&&player.state().cursor==rate*3&&
+                    failures->load()>=2&&leaseFailures->load()>0;});
+                const Frame destination=rate*6;
+                if(replaceTrack)player.load("/replacement/audio",capture,sha,true,6);
+                else{player.pause(true);player.seek(destination);}
+                until(player,[&]{return player.state().loaded&&!player.state().buffering;});
+                require(player.state().cursor==destination&&player.state().paused&&player.session()->find(destination),
+                    "Outstanding recovery overrode the new playback intent");
+                player.pause(false);
+                until(player,[&]{return player.state().finished;});
+                require(player.state().submitted==total-destination,"Old recovery inserted audio after seek or track switch");
+                SDL_ResetHint(SDL_HINT_AUDIO_DUMMY_TIMESCALE);
+            }
+        }
         {
             const Json frozen={ {"start_frame",100},{"end_frame",183} };
             Client::Transport fixed=[transport,frozen](const Connection& c,const Request& request,std::stop_token stop){
@@ -364,22 +396,32 @@ int main(int argc,char** argv){
             {"capture",{{"id",capture},{"blob_sha256",sha}}}};
         if(channels==5)description["channel_order"]={"FL","FR","FC","SL","SR"};
         const auto signal=[](Frame frame,int channel){return static_cast<float>(((static_cast<uint64_t>(frame)*1664525+1013904223+channel*71237)%65536)/131072.-.25);};
-        const bool testRetry=mode==0&&origin==0&&!looping;
+        const bool testRetry=mode==0&&!looping;
+        const bool drainBuffer=testRetry&&origin!=0;
+        auto recover=std::make_shared<std::atomic<bool>>(!drainBuffer);
+        auto expired=std::make_shared<std::atomic<bool>>(false);
+        auto failedReads=std::make_shared<std::atomic<int>>(0);
+        auto initialGeneration=std::make_shared<std::atomic<uint64_t>>(0);
         auto interrupted=std::make_shared<std::atomic<bool>>(false);
         Client::Transport transport=[=](const Connection&,const Request& request,std::stop_token){
             Reply reply;reply.status=200;
             if(request.tag=="source-descriptor")reply.body=description;
             else if(request.tag=="source-pcm"){
                 const Frame first=request.body.at("origin_frame"),count=request.body.at("frame_count");
-                if(testRetry&&first>origin&&!interrupted->exchange(true)){
+                if(first==origin)initialGeneration->store(request.generation);
+                if(testRetry&&first>origin&&(!interrupted->exchange(true)||!recover->load())){
+                    ++*failedReads;
                     reply.status=0;
                     reply.error="Backend connection failed: 12152";
                     reply.retryableTransportFailure=true;
                     return reply;
                 }
+                if(drainBuffer&&first>origin)require(request.generation>initialGeneration->load(),"Expired decoder owner was reused");
                 std::vector<std::byte> bytes(static_cast<size_t>(count)*channels*4);
                 for(Frame i=0;i<count;++i)for(int c=0;c<channels;++c){float value=signal(first+i,c);std::memcpy(bytes.data()+static_cast<size_t>(i*channels+c)*4,&value,4);}
                 reply.preparedPcm=std::make_shared<Block>(NativeTimeline{rate,channels,total,SampleType::Float32},first,count,std::move(bytes));reply.body={{"decoder_epoch","digital"}};
+            }else if(request.tag=="source-session"&&drainBuffer){
+                reply.body={{"active",expired->exchange(true)}};
             }else reply.body={{"active",true}};
             return reply;
         };
@@ -402,12 +444,34 @@ int main(int argc,char** argv){
         const Frame loopFrames=rate/7+13;
         if(looping){player.start({origin,origin+loopFrames},origin,true,true);player.loop(false);player.loop(true);}
         player.gain(.5f);player.pause(false);
+        if(drainBuffer){
+            const Frame boundary=origin+rate*3;
+            until(player,[&]{return player.state().buffering&&player.state().cursor==boundary&&failedReads->load()>=3;});
+            require(player.state().loaded&&!player.state().finished&&expired->load(),"Lease expiry interrupted buffered playback");
+            player.pause(true);recover->store(true);
+            until(player,[&]{return player.state().transfers>=2;});
+            require(player.state().paused&&player.state().cursor==boundary,"Recovery lost the paused source frame");
+            player.pause(false);
+        }
         until(player,[&]{return looping?player.state().submitted>=rate*2:player.state().finished;});
         if(testRetry)require(interrupted->load(),"PCM retry test did not interrupt a subsequent audio block");
         player.pause(true);
         require(SDL_SetAudioPostmixCallback(player.device(),nullptr,nullptr),"Cannot detach digital output capture");
         require(captureOutput.rate==(mode==2?48000:rate)&&captureOutput.channels>=1,"Digital test did not use the expected output domain");
-        const auto count=captureOutput.count.load();size_t first=0;while(first<count&&captureOutput.samples[first]==0)++first;
+        auto count=captureOutput.count.load();
+        if(drainBuffer){
+            // The stereo fixture never has two zero samples in one source frame.
+            // Remove device silence and compare every actual sample across the outage.
+            size_t write=0;
+            for(size_t i=0;i+1<count;i+=2){
+                if(captureOutput.samples[i]==0&&captureOutput.samples[i+1]==0)continue;
+                captureOutput.samples[write++]=captureOutput.samples[i];
+                captureOutput.samples[write++]=captureOutput.samples[i+1];
+            }
+            count=write;
+            require(count==static_cast<size_t>(total-origin)*2,"Lost or duplicated samples across starvation");
+        }
+        size_t first=0;while(first<count&&captureOutput.samples[first]==0)++first;
         const Frame expectedFrames=looping?rate:total-origin;
         const int referenceChannels=channels==5?8:channels;
         std::vector<float> reference(static_cast<size_t>(expectedFrames)*referenceChannels);

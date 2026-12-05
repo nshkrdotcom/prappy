@@ -139,7 +139,11 @@ struct Audio {
             info.codec=source->codec;info.sampleRate=state.rate;info.channels=source->native.channels;info.sampleFormat=descriptor.at("sample_format");preparedSource=std::move(source);
             if(logPlayback)debuglog::write("play.loaded","serial="+std::to_string(serial)+" ms="+std::to_string(debuglog::elapsed(loadStarted))+" native_rate="+std::to_string(state.rate));
         }
-        if(pendingSeek&&!state.buffering){pendingSeek=0;seekPreview.reset();submitSeek();}
+        if(pendingSeek&&(!state.buffering||(queuedSeek&&native->waitingToRetry()))){
+            pendingSeek=0;
+            if(!queuedSeek)seekPreview.reset();
+            submitSeek();
+        }
         updateMeter();return eof;
     }
     void pause() { setPaused(!paused); }

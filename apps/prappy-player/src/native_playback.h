@@ -33,7 +33,32 @@ private:
     std::string resumeEpoch;
     float level=1;
     double initialSeconds=0;
-    std::chrono::steady_clock::time_point renewDue{};
+    std::chrono::steady_clock::time_point renewDue{},pcmDue{};
+    std::chrono::milliseconds pcmDelay{0};
+    void clearReadDelay(){
+        pcmDue={};
+        pcmDelay={};
+    }
+    void deferRead(){
+        pcmDelay=pcmDelay.count()?std::min(pcmDelay*2,std::chrono::milliseconds(2000)):std::chrono::milliseconds(25);
+        pcmDue=std::chrono::steady_clock::now()+pcmDelay;
+    }
+    std::string decoderLease(const std::string& id)const{
+        if(manifest.at("access_mode")!="indexed")return {};
+        return endpoint+"/session?source_key="+manifest.at("source_key").get<std::string>()+
+            "&timeline="+manifest.at("timeline_id").get<std::string>()+"&owner="+id;
+    }
+    void replaceExpiredLease(){
+        auto nextOwner=uuid();
+        auto nextLease=decoderLease(nextOwner);
+        client.cancelReads(ReadScope::PCM);
+        retained->restart(generation+1);
+        ++generation;
+        owner.swap(nextOwner);
+        leasePath.swap(nextLease);
+        pending=liveDecoder=false;
+        clearReadDelay();
+    }
     std::string cacheScope()const{return saveConnection.url+"\n"+utf8(saveConnection.credentialFile);}
     void submitRead(Request request){
         if(readResume&&!saveConnection.resumeDirectory.empty()){
@@ -87,9 +112,8 @@ private:
         const bool reuse=retained&&cacheWindow;
         auto nextSession=reuse?std::shared_ptr<NativeSession>{}:std::make_shared<NativeSession>(timeline(),
             manifest.at("source_key"),manifest.at("timeline_id"),nextGeneration,budget);
-        std::string nextLease;
-        if(manifest.at("access_mode")=="indexed")nextLease=endpoint+"/session?source_key="+manifest.at("source_key").get<std::string>()+
-            "&timeline="+manifest.at("timeline_id").get<std::string>()+"&owner="+nextOwner;
+        auto nextLease=decoderLease(nextOwner);
+        clearReadDelay();
         client.cancelReads(ReadScope::PCM);output.stop();pending=started=false;
         release();
         if(reuse)retained->restart(nextGeneration);
@@ -128,7 +152,7 @@ private:
         const auto bound=forPlayback?range:cacheWindow.value_or(coverage);
         if(frame<bound.start||frame>=bound.end)return;
         if(auto cached=retained->find(frame)){if(forPlayback)feed(std::move(cached));return;}
-        if(pending)return;
+        if(pending||std::chrono::steady_clock::now()<pcmDue)return;
         if(!preserveSelection()){if(forPlayback)status.buffering=true;return;}
         const auto t=timeline();
         const size_t stride=static_cast<size_t>(t.channels)*prepared::sampleBytes(t.type);
@@ -228,7 +252,7 @@ public:
         if(manifest.is_null()||span.start<coverage.start||span.end>coverage.end||span.end<=span.start||frame<span.start||frame>=span.end)
             throw std::runtime_error("Playback range exceeds verified native coverage.");
         output.stop();started=false;range=span;status.cursor=frame;status.paused=paused;status.finished=false;status.buffering=true;repeat=loop;status.error.clear();
-        if(!retainsOrRequests(frame))newOwner();request(frame);
+        clearReadDelay();if(!retainsOrRequests(frame))newOwner();request(frame);
     }
     void clearCache(){cacheWindow.reset();if(retained)retained->clearPreservation();}
     void loop(bool value){repeat=value;output.loop(value);}
@@ -238,6 +262,7 @@ public:
         cacheWindow=window;preserveSelection();
     }
     void seek(Frame frame){if(manifest.is_null())throw std::runtime_error("Native source clock is not loaded.");start(range,std::clamp(frame,range.start,range.end-1),repeat,status.paused);}
+    bool waitingToRetry()const{return pcmDelay.count()>0;}
     void pause(bool value){status.paused=value;if(started)output.pause(value);}
     void gain(float value){if(!std::isfinite(value)||value<0)throw std::runtime_error("Invalid playback gain.");level=value;output.gain(value);}
     void stop(){
@@ -263,6 +288,19 @@ public:
                     reply.request.localWork={};
                     client.submit(std::move(reply.request));continue;
                 }
+                const bool pcm=reply.request.tag=="source-pcm",lease=reply.request.tag=="source-session";
+                if((pcm||lease)&&!reply.error.empty()&&(reply.retryableTransportFailure||
+                   reply.status==408||reply.status==429||reply.status==502||reply.status==503||reply.status==504)){
+                    if(pcm){
+                        pending=false;
+                        if(liveDecoder&&!pcmDelay.count())renewDue=std::chrono::steady_clock::now();
+                        deferRead();
+                    }
+                    continue;
+                }
+                if(lease&&(reply.status==410||(reply.error.empty()&&!reply.body.at("active").get<bool>()))){
+                    replaceExpiredLease();continue;
+                }
                 if(!reply.error.empty())throw std::runtime_error(reply.error);
                 if(reply.request.tag=="source-descriptor")descriptor(std::move(reply.body));
                 else if(reply.request.tag=="source-pcm"){
@@ -270,6 +308,15 @@ public:
                     if(!reply.preparedPcm)throw std::runtime_error("Playback did not receive verified audio.");
                     const auto epoch=reply.body.at("decoder_epoch").get<std::string>();
                     const bool forPlayback=reply.request.body.value("native_feed",true);
+                    // A backend restart can replace the lease between the probe and the read.
+                    // Reissue under a fresh owner before extending the retained session.
+                    if(!local&&pcmDelay.count()&&liveDecoder&&!leasePath.empty()&&
+                       !retained->currentDecoderEpoch().empty()&&retained->currentDecoderEpoch()!=epoch){
+                        release();
+                        replaceExpiredLease();
+                        continue;
+                    }
+                    clearReadDelay();
                     if(usedResume&&(!local||epoch!=resumeEpoch)){
                         // Provenance changes when a block arrives. The audio callback
                         // switches blocks only when playback reaches its next frame.
@@ -291,8 +338,7 @@ public:
                         ++status.transfers;decodedEnd=block->pcm->start()+block->pcm->frames();
                         if(forPlayback)feed(std::move(block));
                     }
-                }else if(reply.request.tag=="source-session"&&!reply.body.value("active",false))
-                    throw std::runtime_error("Native playback decoder expired; retained audio is unchanged.");
+                }
             }
             if(manifest.is_null()||!status.error.empty())return;
             preserveSelection();

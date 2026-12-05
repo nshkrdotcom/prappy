@@ -106,7 +106,7 @@ public:
         if(!repeat&&feeding>=range.end&&!done){SDL_FlushAudioStream(stream);done=true;}
         result.submitted=submitted;
         const auto queued=SDL_GetAudioStreamQueued(stream);
-        const bool drained=!paused&&queued<=0&&SDL_GetTicksNS()-lastFeed>=static_cast<Uint64>(deviceFrames)*1000000000ULL/nativeRate;
+        const bool drained=(!paused||starved)&&queued<=0&&SDL_GetTicksNS()-lastFeed>=static_cast<Uint64>(deviceFrames)*1000000000ULL/nativeRate;
         result.cursor=done&&drained?range.end:at(drained?submitted:consumed());result.finished=done&&drained;result.buffering=starved&&queued<=0;
         if(retired&&!contains(*retired,result.cursor))previous=std::move(retired);
         if(!next&&!done){

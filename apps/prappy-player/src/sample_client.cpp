@@ -113,6 +113,11 @@ static std::string fileHash(const fs::path& path,std::stop_token stop){
     debuglog::write("artifact.verify.end","ms="+std::to_string(debuglog::elapsed(began)));return result;
 }
 
+static bool transientConnectionError(DWORD error){
+    return error==ERROR_WINHTTP_INVALID_SERVER_RESPONSE||error==ERROR_WINHTTP_CONNECTION_ERROR||
+        error==ERROR_WINHTTP_TIMEOUT||error==ERROR_WINHTTP_CANNOT_CONNECT||error==ERROR_WINHTTP_NAME_NOT_RESOLVED;
+}
+
 Reply perform(const Connection& connection,const Request& request,std::stop_token stop) {
     Reply reply; reply.request=request;
     if(request.tag=="native-save-hash"){
@@ -189,8 +194,7 @@ Reply perform(const Connection& connection,const Request& request,std::stop_toke
             body.empty()?WINHTTP_NO_REQUEST_DATA:const_cast<char*>(body.data()),static_cast<DWORD>(body.size()),static_cast<DWORD>(body.size()),0)!=FALSE;
         if(!sent||!WinHttpReceiveResponse(operation.value,nullptr)){
             const auto error=GetLastError();debuglog::write("http.failure",identity+" win32="+std::to_string(error));
-            reply.retryableTransportFailure=error==ERROR_WINHTTP_INVALID_SERVER_RESPONSE||
-                error==ERROR_WINHTTP_CONNECTION_ERROR||error==ERROR_WINHTTP_TIMEOUT;
+            reply.retryableTransportFailure=transientConnectionError(error);
             throw std::runtime_error("Backend connection failed: "+std::to_string(error));
         }
         DWORD status=0,length=sizeof(status);
@@ -224,7 +228,10 @@ Reply perform(const Connection& connection,const Request& request,std::stop_toke
         }
         for (;;) {
             DWORD count=0;
-            if (!WinHttpReadData(operation.value,chunk.data(),static_cast<DWORD>(chunk.size()),&count)) throw std::runtime_error("Backend response interrupted.");
+            if (!WinHttpReadData(operation.value,chunk.data(),static_cast<DWORD>(chunk.size()),&count)){
+                reply.retryableTransportFailure=transientConnectionError(GetLastError());
+                throw std::runtime_error("Backend response interrupted.");
+            }
             if (!count) break;
             total+=count;
             if (total>(output.is_open()?2ULL*1024*1024*1024:capacity)) throw std::runtime_error("Backend response exceeds resource limit.");
@@ -408,12 +415,6 @@ class ClientExecutor {
                     if(request.localWork){if(!stop.stop_requested())request.localWork(result,stop);}
                     else if(!state->credentialError.empty())result.error=state->credentialError;
                     else if(!stop.stop_requested())result=state->transport(connection,request,stop);
-                    // Keep buffered audio playing while a failed PCM read is retried.
-                    if(!request.localWork&&request.tag=="source-pcm"&&request.method=="GET"&&
-                       result.retryableTransportFailure&&!stop.stop_requested()){
-                        debuglog::write("http.retry","req="+std::to_string(request.diagnosticId)+" tag="+request.tag);
-                        result=state->transport(connection,request,stop);
-                    }
                     const auto retry=[&]{return !result.error.empty()&&(result.status==0||result.status==503);};
                     if(!request.localWork&&(request.tag=="capabilities"||request.tag=="libraries"||request.tag=="catalog"||request.tag=="source-descriptor"||request.tag=="capture")&&
                        retry()&&state->credentialError.empty()&&connection.startWorkstation&&!stop.stop_requested()) {

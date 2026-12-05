@@ -152,6 +152,7 @@ public:
     }
     void clearPreservation(){preserved.reset();}
     void restart(uint64_t epoch){if(epoch<=generation)throw std::runtime_error("Native session generation did not advance.");generation=epoch;decoderEpoch.clear();}
+    const std::string& currentDecoderEpoch()const{return decoderEpoch;}
     void resumeVerifiedDecoder(){decoderEpoch.clear();}
     prepared::Frame nextMissingEnd(prepared::Frame start,prepared::Frame end)const{
         for(const auto& piece:cold){if(start>=piece.first&&start<piece.first+piece.count)return start;if(piece.first>start)end=std::min(end,piece.first);}

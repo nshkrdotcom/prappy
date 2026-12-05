@@ -1037,7 +1037,8 @@ int runPlayer(HINSTANCE instance,std::chrono::steady_clock::time_point entered) 
             const auto catalogStatus=library.tracks.empty()&&scan.running()?scan.status():
                 (!library.catalogCurrent&&!library.catalogValidator.empty()&&!library.notice.empty()?
                     std::string("Using saved library list"):library.notice);
-            const auto message = !historyFile.notice.empty() ? historyFile.notice : (!playback.notice.empty() ? playback.notice :
+            const bool buffering=audio.active&&!audio.paused&&!audio.nativeEditing&&audio.native&&audio.native->state().buffering;
+            const auto message = buffering?std::string("Buffering"):!historyFile.notice.empty() ? historyFile.notice : (!playback.notice.empty() ? playback.notice :
                 (!audio.error.empty() ? audio.error : (playback.pending?std::string("Preparing audio"):catalogStatus)));
             const auto displayMessage = statusText(message, playback.folder.empty() ? "" : "Folder: " + library.pathLabel(playback.folder));
             if(!displayMessage.empty()){
