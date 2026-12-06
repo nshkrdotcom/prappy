@@ -1,5 +1,41 @@
 # Prappy development
 
+## Windows App Control and local player signing
+
+- On this workstation, Smart App Control is Off. The separate App Control for
+  Business (WDAC) policy `PersonalAppControl` enforces user-mode code integrity
+  with Intelligent Security Graph reputation and an explicit allow rule for the
+  local `CN=Personal Development Signing` certificate. Secure Boot, Defender and
+  Memory Integrity are separate protections.
+- Build and install under the development account without elevation.
+  `%USERPROFILE%/.config/prappy/development-signing.json` supplies
+  `certificate_thumbprint` for the non-exportable key in `Cert:\CurrentUser\My`.
+  `apps/prappy-player/scripts/build.ps1` runs `sign-development.ps1` when that
+  config exists, then records the signed package hashes. Keep the private key
+  in the certificate store and preserve existing vendor signatures.
+- The signing and install scripts accept a publicly valid Authenticode signature
+  or the specific untrusted-root result for the configured development signer.
+  WDAC trusts that signer directly. Keep the development certificate out of
+  Trusted Root and use the normal installer for package and symbol verification.
+- For a Release reinstall, build with `-Config Release -VariantSuffix Reinstall`,
+  close the installed player normally, then run `scripts/install.ps1
+  -Config Release -VariantSuffix Reinstall -NoBuild` from the player directory.
+  For policy blocks, check `CiTool.exe -lp` and the
+  `Microsoft-Windows-CodeIntegrity/Operational` log for the exact file and
+  policy. The workstation runbooks are in `../docs/20261205/windows_app_control/`
+  relative to this repository.
+
+## NVIDIA overlay on player startup
+
+- After a driver update, run `pwsh apps/prappy-player/scripts/set-nvidia-profile.ps1`
+  from the repository root to check the machine-local `PrappyPlayer.exe`
+  exclusion. NVAPI status `-160` means the setting is missing.
+- If the exclusion is missing, rerun with `-Apply` from an elevated PowerShell
+  session. The script backs up the driver profiles and restores
+  `0x809D5F60=0x10000000` for the player alone. Recheck the value, relaunch the
+  player and check for `nvspcap64.dll` or NvCamera modules while NVIDIA Overlay
+  is running. The build and installer leave NVIDIA profiles alone.
+
 ## Player logs and crash reports
 
 For a player crash, read [the diagnostics guide](apps/prappy-player/docs/diagnostics.md)
