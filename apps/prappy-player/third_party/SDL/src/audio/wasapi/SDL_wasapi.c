@@ -372,7 +372,12 @@ static bool WasapiFailed(SDL_AudioDevice *device, const HRESULT err)
 {
     if (err == S_OK) {
         return false;
-    } else if (err == AUDCLNT_E_DEVICE_INVALIDATED) {
+    }
+    if (!device->hidden->device_lost && !device->hidden->device_dead) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "WASAPI %s device %u failed (HRESULT 0x%08lx)",
+                    device->recording ? "capture" : "playback", (unsigned int)device->instance_id, (unsigned long)err);
+    }
+    if (err == AUDCLNT_E_DEVICE_INVALIDATED) {
         device->hidden->device_lost = true;
     } else {
         device->hidden->device_dead = true;

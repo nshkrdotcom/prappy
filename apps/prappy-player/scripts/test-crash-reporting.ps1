@@ -12,15 +12,15 @@ $results=[Collections.Generic.List[string]]::new()
 $artifacts=[ordered]@{}
 $activeProbe=$null
 try {
-    foreach($kind in @('handled','third-party','nested','unknown','device-lost','normal','phase-load','imgui')){
+    foreach($kind in @('handled','third-party','nested','unknown','device-lost','normal','phase-load','imgui','ui-stall','audio-stall')){
         $before=@(Get-ChildItem -LiteralPath "$root/incidents" -Directory | Select-Object -ExpandProperty Name)
-        if($kind -eq 'device-lost'){
-            $state=Join-Path $root "device-lost-$BuildVariant"
+        if($kind -in @('device-lost','ui-stall','audio-stall')){
+            $state=Join-Path $root "$kind-$BuildVariant"
             $null=New-Item -ItemType Directory -Force -Path $state
             Set-Content -LiteralPath "$state/player.ini" -Value 'debug_log=false'
             Set-Content -LiteralPath "$state/test-token" -Value 'disposable-test-token'
             @{url='http://127.0.0.1:9';token_file=(Join-Path $state 'test-token')}|ConvertTo-Json|Set-Content -LiteralPath "$state/sampling-connection.json"
-            $oldProbe=$env:PRAPPY_TEST_CRASH;$env:PRAPPY_TEST_CRASH='device-lost'
+            $oldProbe=$env:PRAPPY_TEST_CRASH;$env:PRAPPY_TEST_CRASH=$kind
             try{$activeProbe=Start-Process -FilePath "$build/PrappyPlayer.exe" -ArgumentList '--window-test',('"'+$state+'"') -WindowStyle Hidden -PassThru -RedirectStandardError "$root/$BuildVariant-$kind-stderr.txt"}
             finally{if($null -eq $oldProbe){Remove-Item Env:PRAPPY_TEST_CRASH}else{$env:PRAPPY_TEST_CRASH=$oldProbe}}
         }else{
@@ -51,6 +51,22 @@ try {
             if($kind -eq 'third-party' -and $manifest.configuration -eq 'Debug' -and $fatal.stacktrace -notmatch 'json.hpp:\d+'){throw 'Third-party source location missing.'}
             if($kind -eq 'nested' -and $fatal.exceptions.Count -ne 2){throw 'Nested exception chain missing.'}
             if($kind -ne 'device-lost' -and $event.breadcrumbs.message -notcontains 'Recorded even with debug_log=false'){throw 'Breadcrumbs were lost with debug logging disabled.'}
+        }elseif($kind -in @('ui-stall','audio-stall')){
+            if($exit -ne 0 -or $event.category -ne $kind -or !(Test-Path -LiteralPath "$folder/crash.dmp")){
+                throw "Missing automatic thread capture for $kind"
+            }
+            if($kind -eq 'ui-stall'){
+                if($event.ui_heartbeat_age_ms -lt 8000 -or (Get-Content "$folder/phase.txt" -Raw) -notmatch 'UI stall probe'){
+                    throw 'UI report omitted the stalled phase.'
+                }
+            }elseif($event.ui_heartbeat_age_ms -gt 2000 -or $event.audio_breadcrumbs.category -notcontains 'audio.stall'){
+                throw 'Audio report omitted the stalled stream or fresh UI heartbeat.'
+            }
+            $analysis=& "$build/PrappyReports.exe" --analyze $folder $symbolRoot | Out-String
+            if($LASTEXITCODE -ne 0 -or $analysis -notmatch 'private pdb symbols' -or $analysis -notmatch 'PrappyPlayer!runPlayer'){
+                throw "Missing symbolized player threads for $kind"
+            }
+            $analysis | Set-Content -LiteralPath "$folder/analysis.txt"
         }elseif($event.category -ne 'imgui.error'){throw 'ImGui event category missing.'}
         $results.Add("PASS $kind collected locally with build identity and failure context")
     }

@@ -7,6 +7,18 @@
 #include "debug_log.h"
 #include "crash_reporting.h"
 #include <shellapi.h>
+#include <SDL3/SDL.h>
+
+namespace {
+SDL_LogOutputFunction previousLog=nullptr;
+void* previousLogData=nullptr;
+void SDLCALL logSdl(void*,int category,SDL_LogPriority priority,const char* message){
+    if(category==SDL_LOG_CATEGORY_AUDIO&&priority>=SDL_LOG_PRIORITY_WARN){
+        try{debuglog::write("audio.sdl.error",message);}catch(...){}
+    }
+    if(previousLog)previousLog(previousLogData,category,priority,message);
+}
+}
 
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) {
     const auto entered=std::chrono::steady_clock::now();
@@ -16,6 +28,8 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
         if(arguments){windowTest=count>=2&&std::wstring(arguments[1])==L"--window-test";LocalFree(arguments);}
         const auto directory=executableDir();
         reporting::initialize(directory/L"PrappyPlayer.exe",windowTest?directory.parent_path()/L"reporting-validation":fs::path{},!windowTest);
+        SDL_GetLogOutputFunction(&previousLog,&previousLogData);
+        SDL_SetLogOutputFunction(logSdl,nullptr);
         const int code=runPlayer(instance,entered);reporting::finish(code);return code;
     }
     catch (const std::exception& e) {

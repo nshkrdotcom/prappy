@@ -29,7 +29,16 @@ thread_local const char* operation="startup";
 std::string buildIdentity,sessionIdentity;
 std::mutex breadcrumbMutex;
 std::deque<Json> breadcrumbs;
+std::deque<Json> audioBreadcrumbs;
 std::thread sessionCleanup;
+std::jthread watchdog;
+std::atomic<ULONGLONG> uiHeartbeat=0;
+std::atomic<bool> audioStall=false;
+ULONGLONG awakeMilliseconds() noexcept {
+    ULONGLONG time=0;
+    QueryUnbiasedInterruptTime(&time);
+    return time/10000;
+}
 void pruneSessions(){
     std::vector<fs::directory_entry> completed;
     for(const auto& entry:fs::directory_iterator(root/"sessions")){
@@ -105,6 +114,7 @@ void saveEvent(const fs::path& folder,Json event){
     {
         std::lock_guard lock(breadcrumbMutex);
         event["breadcrumbs"]=breadcrumbs;
+        event["audio_breadcrumbs"]=audioBreadcrumbs;
     }
     for(const auto* name:{"session.json","player-build.json","emergency.txt","phase.txt"}){
         const auto source=session/name;
@@ -112,6 +122,61 @@ void saveEvent(const fs::path& folder,Json event){
     }
     persist(folder/"event.json",event.dump(2));
     try{pruneIncidents(folder.parent_path(),folder);}catch(...){/* keep the newly saved report */}
+}
+void captureStall(const fs::path& helper,const char* category,ULONGLONG uiAge){
+    const auto id=uuid();
+    const auto folder=root/"incidents"/id;
+    fs::create_directories(folder);
+    auto event=metadata();
+    event["incident_id"]=id;
+    event["category"]=category;
+    event["ui_heartbeat_age_ms"]=uiAge;
+    event["ui_tid"]=phaseOwner;
+    {
+        std::unique_lock lock(breadcrumbMutex,std::try_to_lock);
+        if(lock.owns_lock()){
+            event["breadcrumbs"]=breadcrumbs;
+            event["audio_breadcrumbs"]=audioBreadcrumbs;
+        }
+        else event["breadcrumbs_unavailable"]=true;
+    }
+    persist(folder/"event.json",event.dump(2));
+    for(const auto* name:{"session.json","player-build.json","phase.txt"}){
+        std::error_code error;
+        fs::copy_file(session/name,folder/name,error);
+    }
+    auto command=L"\""+helper.wstring()+L"\" --stall-dump "+
+        std::to_wstring(GetCurrentProcessId())+L" \""+folder.wstring()+L"\"";
+    STARTUPINFOW startup{};
+    startup.cb=sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if(CreateProcessW(helper.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&startup,&process)){
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }else{
+        persist(folder/"capture-error.txt","Could not start PrappyReports (Windows "+std::to_string(GetLastError())+").");
+    }
+    try{pruneIncidents(folder.parent_path(),folder);}catch(...){}
+}
+void watchStalls(std::stop_token stop,const fs::path& helper){
+    auto nextCapture=awakeMilliseconds();
+    bool uiCaptured=false,audioPending=false;
+    while(!stop.stop_requested()){
+        const auto now=awakeMilliseconds();
+        const auto heartbeat=uiHeartbeat.load();
+        const auto age=now>=heartbeat?now-heartbeat:0;
+        const bool uiStalled=heartbeat&&age>=8000;
+        if(!uiStalled)uiCaptured=false;
+        audioPending|=audioStall.exchange(false);
+        if(!reported&&now>=nextCapture&&((uiStalled&&!uiCaptured)||audioPending)){
+            try{captureStall(helper,uiStalled?"ui-stall":"audio-stall",age);}
+            catch(...){OutputDebugStringA("Prappy could not save its stall report.\n");}
+            uiCaptured=uiStalled;
+            audioPending=false;
+            nextCapture=now+30000;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
 }
 void chain(std::exception_ptr pointer,Json& values,int depth=0){
     if(depth>=16){values.push_back({{"message","Nested exception depth limit"}});return;}
@@ -147,10 +212,12 @@ void initialize(const fs::path& executable,const fs::path& reportRoot,bool inter
     phaseView=phaseMapping?static_cast<char*>(MapViewOfFile(phaseMapping,FILE_MAP_WRITE,0,0,256)):nullptr;
     if(!phaseView)throw std::runtime_error("Cannot map live phase context.");
     phaseOwner=GetCurrentThreadId();phase("startup");
+    uiHeartbeat=awakeMilliseconds();
     std::set_terminate(terminateHandler);
     sessionCleanup=std::thread([]{try{pruneSessions();}catch(...){/* retain evidence if cleanup fails */}});
     ready=true;
     debuglog::setObserver(breadcrumb);
+    watchdog=std::jthread(watchStalls,executable.parent_path()/L"PrappyReports.exe");
     breadcrumb("app.start",utf8(executable));
 }
 void phase(const char* value)noexcept{
@@ -159,15 +226,22 @@ void phase(const char* value)noexcept{
         const int count=std::snprintf(phaseView,256,"last UI phase: %.160s; thread=%lu",value,phaseOwner);
         const size_t length=count>0?std::min<size_t>(count,255):0;
         std::memset(phaseView+length,' ',255-length);phaseView[255]='\n';
+        if(std::strcmp(value,"editor.tick")==0||std::strcmp(value,"UI events")==0)
+            uiHeartbeat=awakeMilliseconds();
     }
 }
 void breadcrumb(const std::string& category,const std::string& message)noexcept{
     if(!ready||reported)return;
     try{
         std::lock_guard lock(breadcrumbMutex);
-        if(breadcrumbs.size()==128)breadcrumbs.pop_front();
-        breadcrumbs.push_back({{"category",category.substr(0,128)},{"message",message.substr(0,1024)}});
+        auto& history=category.starts_with("audio.")?audioBreadcrumbs:breadcrumbs;
+        if(history.size()==128)history.pop_front();
+        SYSTEMTIME time{};GetSystemTime(&time);
+        char stamp[40]{};
+        std::snprintf(stamp,sizeof(stamp),"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ",time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,time.wMilliseconds);
+        history.push_back({{"utc",stamp},{"category",category.substr(0,128)},{"message",message.substr(0,1024)}});
     }catch(...){/* diagnostics must never break normal playback */}
+    if(category=="audio.stall")audioStall=true;
 }
 void fatal(const char* handler,std::exception_ptr error)noexcept{
     if(reported.exchange(true))return;
@@ -191,6 +265,7 @@ void fatal(const char* handler,std::exception_ptr error)noexcept{
 void finish(int code)noexcept{
     debuglog::setObserver(nullptr);
     ready=false;
+    if(watchdog.joinable()){watchdog.request_stop();watchdog.join();}
     if(sessionCleanup.joinable())sessionCleanup.join();
     try{if(!session.empty()){auto record=metadata();record["exit_code"]=code;record["reason"]=reported?"handled-fatal":"normal";persist(session/"exit.json",record.dump(2));}}
     catch(...){warning("Prappy could not persist its exit status.");}

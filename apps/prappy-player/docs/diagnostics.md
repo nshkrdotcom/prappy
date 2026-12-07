@@ -23,7 +23,13 @@ to analyze the latest report. Pass -Incident to select a specific report.
 PrappyReports.exe runs on demand for analysis or manual snapshots. It can
 still analyze archived native dumps with matching symbols. Current builds
 record handled fatal errors, lifecycle data and assertion or terminate markers.
-Automatic native dumps and hang incidents were removed with Sentry Native.
+Debug and Release automatically save local thread dumps when the UI stops
+checking in for eight seconds or active audio stops submitting PCM for eight
+seconds. An audio report can arrive while the window still responds. Endpoint
+changes, WASAPI errors, PCM starvation and audio progress are kept in a
+timestamped, bounded history even with `debug_log=false`. The helper writes
+the thread dump out of process. Use the incident's `event.json` and `phase.txt`
+to correlate the stacks with playback and UI activity.
 
 To snapshot a live process, run PrappyReports.exe --snapshot PID NEW_FOLDER.
 Run PrappyReports.exe --analyze FOLDER [ROOT] to analyze the snapshot.
@@ -32,6 +38,9 @@ Snapshots contain process memory and should remain local.
 The installer verifies package signatures and hashes, preserves user state,
 and archives and removes the retired Sentry helpers from the active install.
 Run scripts/test-crash-reporting.ps1 for the current local reporting probes.
+Use `-BuildVariant Release-Reinstall` for that signed Release package. The
+probes stall the UI and audio separately with debug logging disabled and verify
+the reports against their archived symbols.
 
 ## Historical reporting audit: 2026-11-11 incident
 

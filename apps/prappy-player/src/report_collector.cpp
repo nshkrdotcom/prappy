@@ -67,7 +67,7 @@ struct Sink final:IDebugOutputCallbacks {
     ULONG STDMETHODCALLTYPE AddRef()override{return 1;} ULONG STDMETHODCALLTYPE Release()override{return 1;}
     HRESULT STDMETHODCALLTYPE Output(ULONG,PCSTR value)override{if(!quiet)std::cout<<value;return S_OK;}
 };
-void failureLocation(IDebugControl* control,IDebugSymbols* symbols,const fs::path& dump){
+bool failureLocation(IDebugControl* control,IDebugSymbols* symbols,const fs::path& dump){
     // A full-memory snapshot can be many gigabytes. Mapping it reserves a
     // virtual view instead of allocating and copying the entire dump to RAM.
     MappedDump bytes(dump);PMINIDUMP_DIRECTORY directory=nullptr;PVOID stream=nullptr;ULONG size=0;
@@ -75,18 +75,22 @@ void failureLocation(IDebugControl* control,IDebugSymbols* symbols,const fs::pat
         MINIDUMP_EXCEPTION_STREAM exception{};std::memcpy(&exception,stream,sizeof(exception));
         std::cout<<"Fault: code=0x"<<std::hex<<exception.ExceptionRecord.ExceptionCode<<std::dec<<" thread="<<exception.ThreadId<<"\n";
         control->Execute(DEBUG_OUTCTL_IGNORE,".ecxr",DEBUG_EXECUTE_DEFAULT);
-    }else std::cout<<"Live snapshot: no original exception context\n";
+    }else{
+        std::cout<<"Live snapshot: thread stacks at capture time\n";
+        return false;
+    }
     DEBUG_STACK_FRAME frames[128]{};ULONG count=0;
-    if(FAILED(control->GetStackTrace(0,0,0,frames,128,&count)))return;
+    if(FAILED(control->GetStackTrace(0,0,0,frames,128,&count)))return true;
     for(ULONG i=0;i<count;i++){
         char name[2048]{},file[4096]{};ULONG line=0;
         symbols->GetNameByOffset(frames[i].InstructionOffset,name,sizeof(name),nullptr,nullptr);
         if(FAILED(symbols->GetLineByOffset(frames[i].InstructionOffset,&line,file,sizeof(file),nullptr,nullptr)))continue;
         const std::string source=file,function=name;
         if(source.find("prappy-player\\src\\")==std::string::npos||function.find("reporting::assertion")!=std::string::npos||function.find("terminateHandler")!=std::string::npos)continue;
-        std::cout<<"Failure location: "<<name<<" at "<<file<<":"<<line<<"\n";return;
+        std::cout<<"Failure location: "<<name<<" at "<<file<<":"<<line<<"\n";return true;
     }
     std::cout<<"Failure location: no application source frame resolved; inspect module/PDB details below.\n";
+    return true;
 }
 void eventStacks(const Json& event,const fs::path& symbols,const std::string& search){
     const auto process=GetCurrentProcess();
@@ -127,6 +131,13 @@ int analyze(const fs::path& folder,const fs::path& root){
     std::cout<<"Incident: "<<folder.filename().string()<<"\n";
     if(fs::exists(folder/"phase.txt"))std::cout<<read(folder/"phase.txt")<<"\n";
     if(event.contains("exception"))for(const auto& e:event["exception"]["values"])std::cout<<e.value("type","")<<": "<<e.value("value","")<<"\n";
+    const auto category=event.value("category",std::string{});
+    if(category=="ui-stall"||category=="audio-stall"){
+        std::cout<<category<<" UI thread="<<event.value("ui_tid",0UL)
+            <<" last heartbeat age="<<event.value("ui_heartbeat_age_ms",0ULL)<<" ms\n";
+        if(event.contains("audio_breadcrumbs"))std::cout<<event.at("audio_breadcrumbs").dump(2)<<"\n";
+        if(fs::exists(folder/"capture-error.txt"))std::cout<<read(folder/"capture-error.txt")<<"\n";
+    }
     const auto symbols=root/"symbols";std::string search;
     if(fs::exists(symbols))for(const auto& entry:fs::directory_iterator(symbols))if(entry.is_directory()){if(!search.empty())search+=';';search+=entry.path().string();}
     Microsoft::WRL::ComPtr<IDebugClient> client;
@@ -148,9 +159,11 @@ int analyze(const fs::path& folder,const fs::path& root){
         result=client->OpenDumpFile((folder/"crash.dmp").string().c_str());if(SUCCEEDED(result))result=control->WaitForEvent(0,INFINITE);
         if(SUCCEEDED(result)){
             control->Execute(DEBUG_OUTCTL_IGNORE,".lines -e",DEBUG_EXECUTE_DEFAULT);
-            failureLocation(control.Get(),debugSymbols.Get(),folder/"crash.dmp");
+            const bool hasException=failureLocation(control.Get(),debugSymbols.Get(),folder/"crash.dmp");
             sink.quiet=false;
-            result=control->Execute(DEBUG_OUTCTL_THIS_CLIENT,".ecxr; ~* kn; lm e; lmv m PrappyPlayer; lmv m prappy_crash_probe",DEBUG_EXECUTE_DEFAULT);
+            result=control->Execute(DEBUG_OUTCTL_THIS_CLIENT,hasException?
+                ".ecxr; ~* kn; lm e; lmv m PrappyPlayer; lmv m prappy_crash_probe":
+                "~* kn; lm e; lmv m PrappyPlayer",DEBUG_EXECUTE_DEFAULT);
         }
     }else{
         // Handled exceptions already carry their throw-site trace, resolved before teardown.
@@ -160,28 +173,35 @@ int analyze(const fs::path& folder,const fs::path& root){
     }
     return FAILED(result)?2:0;
 }
-int snapshot(DWORD pid,const fs::path& folder){
+int snapshot(DWORD pid,const fs::path& folder,bool stall=false){
     UniqueHandle process(OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ|PROCESS_DUP_HANDLE,FALSE,pid));
     if(!process.valid())throw std::runtime_error("Cannot open snapshot target (Windows "+std::to_string(GetLastError())+").");
     fs::create_directories(folder);
     UniqueHandle file(CreateFileW((folder/"crash.dmp").c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));
     if(!file.valid())throw std::runtime_error("Snapshot destination must not already contain a dump.");
-    const auto flags=static_cast<MINIDUMP_TYPE>(MiniDumpWithFullMemory|MiniDumpWithHandleData|MiniDumpWithThreadInfo|MiniDumpWithUnloadedModules);
+    const auto flags=static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo|MiniDumpWithUnloadedModules|
+        (stall?MiniDumpNormal:MiniDumpWithFullMemory|MiniDumpWithHandleData));
     const bool success=MiniDumpWriteDump(process.get(),pid,file.get(),flags,nullptr,nullptr,nullptr)!=FALSE;
     const auto error=success?ERROR_SUCCESS:GetLastError();FlushFileBuffers(file.get());
+    if(!success)throw std::runtime_error("Snapshot failed (Windows "+std::to_string(error)+").");
+    if(stall)return 0;
     wchar_t path[32768]{};DWORD length=32768;
     Json event={{"exception",{{"values",Json::array({{{"type","ManualSnapshot"},{"value","Live full-memory snapshot; no original exception context is implied."}}})}}},{"pid",pid}};
     if(QueryFullProcessImageNameW(process.get(),0,path,&length)){
         const auto manifest=fs::path(path).parent_path()/"player-build.json";
         if(fs::exists(manifest)){const auto build=Json::parse(read(manifest));event["tags"]={{"build_id",build.value("build_id",std::string{})}};write(folder/"player-build.json",build.dump(2));}
     }
-    if(!success)throw std::runtime_error("Full snapshot failed (Windows "+std::to_string(error)+").");
     write(folder/"event.json",event.dump(2));std::cout<<"Full snapshot saved to "<<folder.string()<<"\n";return 0;
 }
 }
 int wmain(int argc,wchar_t** argv){
     try{
         if(argc==4&&std::wstring(argv[1])==L"--snapshot")return snapshot(static_cast<DWORD>(std::stoul(argv[2])),fs::absolute(argv[3]));
+        if(argc==4&&std::wstring(argv[1])==L"--stall-dump"){
+            const auto folder=fs::absolute(argv[3]);
+            try{return snapshot(static_cast<DWORD>(std::stoul(argv[2])),folder,true);}
+            catch(const std::exception& error){write(folder/"capture-error.txt",error.what());return 1;}
+        }
         if(argc>=3&&std::wstring(argv[1])==L"--analyze"){
             const auto folder=fs::absolute(argv[2]);return analyze(folder,argc==4?fs::absolute(argv[3]):folder.parent_path().parent_path());
         }

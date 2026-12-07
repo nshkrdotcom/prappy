@@ -574,6 +574,34 @@ int runPlayer(HINSTANCE instance,std::chrono::steady_clock::time_point entered) 
         Uint64 inputTimestamp = 0;
         bool samplingWasOpen=false;
         int listeningWidth=Width,listeningHeight=MinHeight;
+        if(windowTest){
+            wchar_t probe[32]{};
+            GetEnvironmentVariableW(L"PRAPPY_TEST_CRASH",probe,32);
+            if(std::wstring_view(probe)==L"ui-stall"){
+                reporting::phase("editor.tick");
+                reporting::phase("UI stall probe");
+                SDL_Delay(11000);
+                SDL_Event quit{};quit.type=SDL_EVENT_QUIT;SDL_PushEvent(&quit);
+            }else if(std::wstring_view(probe)==L"audio-stall"){
+                sampling::PcmBudget budget;
+                const prepared::NativeTimeline clock{48000,2,48000,prepared::SampleType::Float32};
+                auto pcm=std::make_shared<const prepared::Block>(clock,0,clock.frames,
+                    std::vector<std::byte>(static_cast<size_t>(clock.frames)*8));
+                auto buffer=std::make_shared<const sampling::NativeSession::Buffer>(
+                    sampling::NativeSession::Buffer{pcm,budget.reserve(pcm->bytes().size()),"stall-probe"});
+                sampling::Audition output(budget);
+                output.start(buffer,{0,clock.frames},0,true);
+                if(!SDL_PauseAudioDevice(output.device()))throw std::runtime_error(SDL_GetError());
+                const auto end=SDL_GetTicks()+11000;
+                while(SDL_GetTicks()<end){
+                    reporting::phase("editor.tick");
+                    output.snapshot();
+                    SDL_PumpEvents();
+                    SDL_Delay(50);
+                }
+                SDL_Event quit{};quit.type=SDL_EVENT_QUIT;SDL_PushEvent(&quit);
+            }
+        }
         while (!done) {
             reporting::phase("editor.tick");
             sampleWorkspace.tick(audio);if(!sampleWorkspace.active())audio.resumeNative();if(!sampleWorkspace.active())audio.resumeNative();
@@ -603,6 +631,13 @@ int runPlayer(HINSTANCE instance,std::chrono::steady_clock::time_point entered) 
             do {
                 if (!received) break;
                 now = UiSchedule::Clock::now();
+                if(event.type==SDL_EVENT_AUDIO_DEVICE_ADDED||event.type==SDL_EVENT_AUDIO_DEVICE_REMOVED||
+                   event.type==SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED){
+                    const char* category=event.type==SDL_EVENT_AUDIO_DEVICE_ADDED?"audio.device.added":
+                        event.type==SDL_EVENT_AUDIO_DEVICE_REMOVED?"audio.device.removed":"audio.device.format_changed";
+                    debuglog::write(category,"device="+std::to_string(event.adevice.which)+
+                        " recording="+std::to_string(event.adevice.recording));
+                }
                 if (event.type == SDL_EVENT_RENDER_DEVICE_LOST) {
                     reporting::phase("SDL_EVENT_RENDER_DEVICE_LOST");
                     throw std::runtime_error("The graphics device was lost and could not be recovered: "+presentation.deviceStatus());

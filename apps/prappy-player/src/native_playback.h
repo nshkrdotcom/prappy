@@ -33,6 +33,8 @@ private:
     float level=1;
     double initialSeconds=0;
     std::chrono::steady_clock::time_point renewDue{},pcmDue{};
+    std::chrono::steady_clock::time_point initialBufferSince{};
+    bool initialBufferReported=false;
     std::chrono::milliseconds pcmDelay{0};
     void clearReadDelay(){
         pcmDue={};
@@ -274,6 +276,18 @@ public:
         if(closingError)std::rethrow_exception(closingError);
     }
     void tick(){
+        const auto tickTime=std::chrono::steady_clock::now();
+        if(!started&&!status.paused&&status.buffering&&status.error.empty()){
+            if(initialBufferSince==std::chrono::steady_clock::time_point{})initialBufferSince=tickTime;
+            if(!initialBufferReported&&tickTime-initialBufferSince>=std::chrono::seconds(8)){
+                initialBufferReported=true;
+                debuglog::write("audio.stall","waiting_for_initial_pcm cursor="+std::to_string(status.cursor)+
+                    " generation="+std::to_string(generation)+" request_pending="+std::to_string(pending));
+            }
+        }else{
+            initialBufferSince={};
+            initialBufferReported=false;
+        }
         try{
             for(auto& reply:client.collect()){
                 if(reply.request.tag=="resume-cache-write"){
@@ -351,7 +365,12 @@ public:
             fillWindow();
             const auto now=std::chrono::steady_clock::now();
             if(liveDecoder&&!leasePath.empty()&&now>=renewDue){renewDue=now+std::chrono::seconds(15);client.submit({"source-session","GET",leasePath,nullptr,generation,{}});}
-        }catch(const std::exception& e){status.error=e.what();status.buffering=false;pending=false;output.stop();}
+        }catch(const std::exception& e){
+            status.error=e.what();status.buffering=false;pending=false;
+            debuglog::write("audio.playback.error","cursor="+std::to_string(status.cursor)+
+                " generation="+std::to_string(generation)+" "+status.error);
+            output.stop();
+        }
     }
 };
 }
