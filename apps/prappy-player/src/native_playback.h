@@ -30,7 +30,6 @@ private:
     bool pending=false,started=false,repeat=false;
     bool readResume=true,usedResume=false,liveDecoder=false;
     unsigned cacheWrites=0;
-    std::string resumeEpoch;
     float level=1;
     double initialSeconds=0;
     std::chrono::steady_clock::time_point renewDue{},pcmDue{};
@@ -271,7 +270,7 @@ public:
         try{release();}catch(...){closingError=std::current_exception();}
         output.stop();retained.reset();manifest=nullptr;
         ++generation;pending=started=repeat=false;cacheWindow.reset();decodedEnd=-1;status=State{};
-        readResume=true;usedResume=false;cacheWrites=0;resumeEpoch.clear();
+        readResume=true;usedResume=false;cacheWrites=0;
         if(closingError)std::rethrow_exception(closingError);
     }
     void tick(){
@@ -317,15 +316,18 @@ public:
                         continue;
                     }
                     clearReadDelay();
-                    if(usedResume&&(!local||epoch!=resumeEpoch)){
-                        // Provenance changes when a block arrives. The audio callback
-                        // switches blocks only when playback reaches its next frame.
-                        retained->resumeVerifiedDecoder();usedResume=false;
-                        if(!local)readResume=false;
+                    // Verified cache blocks may come from an earlier decoder, even
+                    // when the first block after a backward seek was fetched live.
+                    if(local&&epoch!=retained->currentDecoderEpoch())
+                        retained->resumeVerifiedDecoder();
+                    if(!local&&usedResume){
+                        retained->resumeVerifiedDecoder();
+                        usedResume=false;
+                        readResume=false;
                     }
                     if(local){
                         if(!usedResume)debuglog::write("resume.audio.hit","frame="+std::to_string(reply.preparedPcm->start()));
-                        usedResume=true;resumeEpoch=epoch;
+                        usedResume=true;
                         if(reply.request.pcmMemory->bytes!=reply.preparedPcm->bytes().size()){
                             reply.request.pcmMemory.reset();
                             reply.request.pcmMemory=budget.reserve(reply.preparedPcm->bytes().size());

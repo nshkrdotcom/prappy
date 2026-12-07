@@ -109,6 +109,35 @@ static void resumeHandoffTests(){
         until(player,[&]{return player.state().finished;});
         require(player.state().submitted==clock.frames,"Decoder handoff discarded queued source frames");
     }
+    Connection connection;
+    connection.token=std::string(48,'t');
+    connection.resumeDirectory=directory/"backward-seek";
+    const std::string endpoint="/source/backward-seek";
+    const auto scope=connection.url+"\n"+utf8(connection.credentialFile);
+    const Frame middleFrames=tail/2;
+    const prepared::Block cachedMiddle(clock,boundary,middleFrames,
+        std::vector<std::byte>(middleFrames*8,std::byte{42}));
+    resume_audio::write(connection.resumeDirectory,scope,endpoint,descriptor,cachedMiddle,"previous-decoder",{});
+    std::atomic_int middleReads=0;
+    NativePlayback player(connection,PcmBudget(64),[]{},[&](const Connection&,const Request& request,std::stop_token){
+        Reply reply;
+        reply.status=200;
+        if(request.tag=="source-pcm"){
+            const Frame start=request.body.at("origin_frame"),count=request.body.at("frame_count");
+            if(start==boundary)++middleReads;
+            reply.preparedPcm=std::make_shared<const prepared::Block>(clock,start,count,
+                std::vector<std::byte>(count*8,std::byte{21}));
+            reply.body={{"decoder_epoch","live-decoder"}};
+        }
+        return reply;
+    });
+    player.load(endpoint,capture,original,false,static_cast<double>(boundary+middleFrames)/rate,descriptor);
+    until(player,[&]{return player.state().loaded;});
+    require(!player.state().paused&&!player.state().finished,"Backward seek must begin during playback");
+    player.seek(0);
+    until(player,[&]{return player.state().finished;});
+    require(!player.state().paused&&player.state().submitted==clock.frames&&middleReads==0,
+        "Backward seek must keep playing through live and cached audio to the end");
     SDL_ResetHint(SDL_HINT_AUDIO_DUMMY_TIMESCALE);
 }
 static void uploadFrameTests(){
