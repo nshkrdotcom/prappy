@@ -27,7 +27,7 @@ int timeLabel(double x,char* buffer,int size,void* rate){return std::snprintf(bu
 }
 Workspace::Workspace(fs::path d,std::function<void()> n,PcmBudget memory,Client::Transport transport):directory(std::move(d)),notify(std::move(n)),pcmBudget(std::move(memory)),backendTransport(std::move(transport)){
     evaluationTrial=!stateio::evaluationState(directory).is_null();readOnly=evaluationTrial;
-    tokenFile=utf8(fs::path(L"\\\\wsl.localhost\\ubuntu26-dev\\home\\home\\.config\\audioharvest\\server.token"));try{restore();}catch(const std::exception& e){storageBlocked=true;storageError=e.what();}
+    tokenFile=utf8(sampling::workstationTokenFile());try{restore();}catch(const std::exception& e){storageBlocked=true;storageError=e.what();}
 }
 Workspace::~Workspace(){
     try{closeNativeSession();}catch(const std::exception& e){OutputDebugStringA(e.what());}

@@ -58,12 +58,16 @@ void startWorkstationBackend() {
     std::lock_guard guard(launchMutex);
     const auto now=std::chrono::steady_clock::now();
     if(lastLaunch.time_since_epoch().count()&&now-lastLaunch<std::chrono::seconds(3))return;
-    debuglog::write("backend.start","distro=ubuntu26-dev");
+    debuglog::write("backend.start","default WSL distribution");
     std::array<wchar_t,MAX_PATH> system{};
     const auto length=GetSystemDirectoryW(system.data(),static_cast<UINT>(system.size()));
     if(!length || length>=system.size())throw std::runtime_error("Cannot locate Windows WSL launcher.");
     const auto executable=fs::path(system.data())/L"wsl.exe";
-    std::wstring command=L"\""+executable.wstring()+L"\" -d ubuntu26-dev -- bash /home/home/p/g/n/scraper/prappy.sh";
+    std::array<wchar_t,32768> script{};
+    const auto size=GetEnvironmentVariableW(L"PRAPPY_WSL_SCRIPT",script.data(),static_cast<DWORD>(script.size()));
+    if(!size || size>=script.size() || script[0]!=L'/' || std::wstring(script.data()).find(L'"')!=std::wstring::npos)
+        throw std::runtime_error("Set PRAPPY_WSL_SCRIPT to the absolute Linux path of prappy.sh.");
+    std::wstring command=L"\""+executable.wstring()+L"\" --exec bash -- \""+script.data()+L"\"";
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
     if(!CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,FALSE,
@@ -77,6 +81,12 @@ void startWorkstationOnFirstUse() {
     std::call_once(launched,startWorkstationBackend);
 }
 
+}
+fs::path workstationTokenFile() {
+    std::array<wchar_t,32768> path{};
+    const auto length=GetEnvironmentVariableW(L"PRAPPY_TOKEN_FILE",path.data(),static_cast<DWORD>(path.size()));
+    if(!length || length>=path.size())return {};
+    return fs::path(path.data());
 }
 Connection authorize(Connection connection,std::stop_token stop) {
     if(connection.token.empty())connection.token=trim(readCredential(connection.credentialFile,stop));

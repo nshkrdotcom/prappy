@@ -74,7 +74,7 @@ std::optional<prepared::CatalogSource> readResumeSource(const fs::path& path){
 
 sampling::Connection preparedConnection(const fs::path& directory){
         sampling::Connection connection;
-        connection.credentialFile=L"\\\\wsl.localhost\\ubuntu26-dev\\home\\home\\.config\\audioharvest\\server.token";
+        connection.credentialFile=sampling::workstationTokenFile();
         const auto connectionFile=directory/"sampling-connection.json";
         if(fs::exists(connectionFile)) {
             const auto saved=sampling::Json::parse(stateio::read(connectionFile));

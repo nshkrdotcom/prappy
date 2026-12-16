@@ -135,7 +135,7 @@ inline void featureTests(const fs::path& root, const Library& fixture, std::ostr
         require(grouped.groups.front().key == "folder-1" && grouped.rows[1].index == 2, "Filtered groups retained stale indices.");
         log << "PASS grouped list: 10000 tracks, flattened headers, collapse, independent sort state and filtered identities\n";
     }
-    require(wslLinuxPath(L"\\\\wsl.localhost\\Ubuntu\\home\\home\\a b.flac") == "/home/home/a b.flac", "WSL Linux conversion failed.");
+    require(wslLinuxPath(L"\\\\wsl.localhost\\Ubuntu\\home\\user\\a b.flac") == "/home/user/a b.flac", "WSL Linux conversion failed.");
     require(wslLinuxPath(L"\\\\WSL$\\Ubuntu\\home\\Beyonc\u00e9.flac") == "/home/Beyonc\xc3\xa9.flac", "WSL alias/Unicode conversion failed.");
     require(wslLinuxPath(L"\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\music.wav") == "/home/music.wav", "Extended WSL conversion failed.");
     require(wslLinuxPath(L"\\\\wsl.localhost\\Ubuntu") == "/" && !wslLinuxPath(L"C:\\Music\\a.wav") &&

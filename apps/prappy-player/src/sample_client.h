@@ -20,6 +20,7 @@ struct Connection {
     bool startWorkstation=false;
     fs::path resumeDirectory, sharedResumeDirectory;
 };
+fs::path workstationTokenFile();
 Connection authorize(Connection,std::stop_token = {});
 struct UploadFrame {
     uint32_t metadata,sendLength;uint64_t total;

@@ -26,7 +26,13 @@ span and transport requests cannot replace the current view.
 
 ## Backend setup
 
-Normal Prappy startup launches the configured WSL checkout's `./prappy.sh` and
+Set the Windows variable `PRAPPY_WSL_SCRIPT` to the absolute Linux path of
+your scraper checkout’s `prappy.sh` in the default WSL distribution.
+Set the Windows variable `PRAPPY_TOKEN_FILE` to the Windows-accessible path of
+`~/.config/audioharvest/server.token` in that distribution. A saved connection
+can override the token file.
+
+Normal Prappy startup launches the WSL script and
 connects to its authenticated native service on `127.0.0.1:8765`. Library scope
 comes from `~/.config/audioharvest/workstation.json`; the independent background
 analysis service supplies optional peaks. No song preparation is required.

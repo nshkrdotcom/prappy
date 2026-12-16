@@ -32,7 +32,7 @@ def windows_path(path):
     parts = path.parts
     if len(parts) >= 3 and parts[1] == 'mnt' and len(parts[2]) == 1:
         return parts[2].upper() + ':\\' + '\\'.join(parts[3:])
-    return '\\\\wsl.localhost\\ubuntu26-dev' + str(path).replace('/', '\\')
+    return '\\\\wsl.localhost\\' + os.environ['WSL_DISTRO_NAME'] + str(path).replace('/', '\\')
 
 
 def request_json(url, token, *, method='GET', timeout=2):
