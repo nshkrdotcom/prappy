@@ -277,7 +277,7 @@ reads measured 15.61 / 23.65 / 32.08 ms when warm.
 The editor verifier also reproduces temporary not-ready responses, automatic
 queued playback, native one-frame trim/undo/redo, save/export, audition and
 restart. Detailed receipts, limitations and representative corpus sizing are in
-`~/jb/docs/20261104/prappy_scraper/04-implementation-and-validation.md`.
+`../brainstorms/nshkrdotcom/docs/20261104/prappy_scraper/04-implementation-and-validation.md`.
 
 ## Earlier registration diagnosis
 

@@ -145,5 +145,5 @@ and `-InjectCatalogOffline`. Eviction is advisory, not a cold-disk guarantee.
 
 Historical implementation/verification reports retain earlier measurements.
 Current architecture, measured corpus sizing and the complete migration plan
-are in `~/jb/docs/20261104/prappy_scraper/` on the workstation.
+are in the external `20261104/prappy_scraper` project notes.
 See [THIRD_PARTY.md](THIRD_PARTY.md) for dependencies and licenses.

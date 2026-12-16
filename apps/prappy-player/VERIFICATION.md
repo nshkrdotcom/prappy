@@ -347,7 +347,7 @@ Passed:
 
 Local WSL integration was subsequently verified with `Ubuntu`. The checkout
 library and registered `phase-02-library` are accessible directly through
-`\\wsl.localhost\Ubuntu\home\home\...`. Windows enumerated 5,328 audio
+`\\wsl.localhost\Ubuntu\home\<user>\...`. Windows enumerated 5,328 audio
 files across these roots: 2,372 WAV, 1,604 FLAC, 1,159 WavPack, 157 MP3, 23 Opus
 and 13 M4A at verification time. One actual recording of each format loaded and
 advanced through decoded playback using the deployed libmpv DLL and the WSL UNC

@@ -98,7 +98,7 @@ follow-up commits; no archive was reapplied and no initial commit was recreated.
 
 Windows x64, MSVC 19.44 / toolset 14.44.35207, C++20, CMake/Ninja, Intel
 Core i9-12900KS (16 cores, 24 logical processors), about 192 GiB RAM. The private helper was found
-at `C:/Users/Home/projects/dotfiles_private/windows/bootstrap_windows/native_cpp/NativeCpp.Common.ps1`.
+at `$env:DOTFILES_PRIVATE/windows/bootstrap_windows/native_cpp/NativeCpp.Common.ps1`.
 SDL3, ImGui, ImPlot, pinned FreeType and libmpv are used by the native product.
 WinHTTP/Core Audio linkage, the manifest, process isolation and DLL search
 policy remain in place. The existing local development certificate setup was
@@ -326,7 +326,7 @@ Smart App Control's `VerifiedAndReputablePolicyState` remained **1 (enforced)**.
 
 The rebuilt exact pinned executable is:
 
-`C:/Users/Home/projects/prappy/apps/prappy-player/build/Release/PrappyPlayer.exe`
+`apps/prappy-player/build/Release/PrappyPlayer.exe`
 
 SHA-256: `365D837FD5E8CE4F60B176B13AC418051956F84C11DE1B67A0CD0AD6F8242B54`.
 Authenticode status is Valid. After the final tests, the normal player closed
@@ -444,7 +444,7 @@ readiness and regions, without operating production collection jobs.
 Finally `scripts/build.ps1` rebuilt the exact normal Release target, which opened
 normally as **PID 39188**, version **0.1.1**, with Authenticode **Valid**:
 
-`C:/Users/Home/projects/prappy/apps/prappy-player/build/Release/PrappyPlayer.exe`
+`apps/prappy-player/build/Release/PrappyPlayer.exe`
 
 SHA-256: `306498BC394EAC7E65F65A053E2BD18020235B4839E02CF58B02241597284FBA`.
 Its restored editor was connected to the live artist-search library. Native

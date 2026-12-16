@@ -58,7 +58,7 @@ Then rerun the failed Prappy script.
 The original standalone sample template lives at:
 
 ```text
-dotfiles_private\windows\bootstrap_windows\native_cpp\templates\prappy
+$env:DOTFILES_PRIVATE\windows\bootstrap_windows\native_cpp\templates\prappy
 ```
 
 It uses the former standalone layout. Do not copy its path assumptions into

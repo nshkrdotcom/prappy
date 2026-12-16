@@ -12,7 +12,7 @@ Windows-native C++ setup scripts.
 
 ## First-Time Setup
 
-Open PowerShell 7 or Windows Terminal:
+Open PowerShell 7 or Windows Terminal at the repository root:
 
 ```powershell
 cd .\apps\prappy

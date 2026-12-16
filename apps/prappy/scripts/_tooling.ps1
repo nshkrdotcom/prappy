@@ -12,10 +12,7 @@ function Resolve-PrappyNativeTooling {
         $candidates += (Join-Path $env:DOTFILES_PRIVATE "windows\bootstrap_windows\native_cpp")
     }
 
-    $candidates += @(
-        (Join-Path $PSScriptRoot "..\..\..\..\dotfiles_private\windows\bootstrap_windows\native_cpp"),
-        (Join-Path $env:USERPROFILE "projects\dotfiles_private\windows\bootstrap_windows\native_cpp")
-    )
+    $candidates += (Join-Path $PSScriptRoot "..\..\..\..\dotfiles_private\windows\bootstrap_windows\native_cpp")
 
     foreach ($candidate in $candidates) {
         $resolved = Resolve-Path $candidate -ErrorAction SilentlyContinue

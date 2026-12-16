@@ -39,7 +39,7 @@ into the expected layout.
 
 ## Quick Start
 
-Open PowerShell 7 or Windows Terminal:
+Open PowerShell 7 or Windows Terminal at the repository root:
 
 ```powershell
 cd .\apps\prappy
