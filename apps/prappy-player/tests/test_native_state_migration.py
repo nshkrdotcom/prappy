@@ -75,7 +75,7 @@ class NativeStateMigration(unittest.TestCase):
         with self.assertRaises(ValueError):clock.frame(True)
 
     def test_history_preserves_ids_queue_order_and_exact_seconds(self):
-        path='\\\\wsl.localhost\\ubuntu26-dev\\music\\日本語 "song".opus'
+        path='\\\\wsl.localhost\\Ubuntu\\music\\日本語 "song".opus'
         original='PRAPPY_HISTORY 1\nNEXT_ID 3\nREPEAT 2\nENTRY 1 123 1.123456789 '+json.dumps(path,ensure_ascii=False)+\
             '\nQUEUED 2 0 0 '+json.dumps(path,ensure_ascii=False)+'\nTRAIL 1 2\nCURSOR 1\n'
         ref={'library_id':'lib_'+'1'*32,'capture_id':'cap_'+'2'*32}

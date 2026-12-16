@@ -24,13 +24,13 @@ UI, and CMake/Ninja/MSVC for the Windows build.
 The app lives in:
 
 ```text
-C:\Users\Home\projects\prappy\apps\prappy
+.\apps\prappy
 ```
 
 The reusable Windows setup and native C++ tooling live in:
 
 ```text
-C:\Users\Home\projects\dotfiles_private\windows\bootstrap_windows\native_cpp
+$env:DOTFILES_PRIVATE\windows\bootstrap_windows\native_cpp
 ```
 
 The scripts in this repo are thin wrappers around that shared tooling, so the
@@ -42,7 +42,7 @@ into the expected layout.
 Open PowerShell 7 or Windows Terminal:
 
 ```powershell
-cd C:\Users\Home\projects\prappy\apps\prappy
+cd .\apps\prappy
 pwsh scripts\bootstrap.ps1
 pwsh scripts\doctor.ps1
 pwsh scripts\deps.ps1
@@ -57,7 +57,7 @@ continuing with the later commands.
 ## Daily Loop
 
 ```powershell
-cd C:\Users\Home\projects\prappy\apps\prappy
+cd .\apps\prappy
 pwsh scripts\build.ps1
 pwsh scripts\run.ps1
 ```

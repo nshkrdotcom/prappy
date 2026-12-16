@@ -368,7 +368,7 @@ int stateTests(const fs::path& configPath, const fs::path& logPath) {
         rejects([&] { History::parse(history.serialize().substr(0, 90), 10000); }, "Truncated history accepted.");
         rejects([&] { stateio::pathFromText(std::string("C:/bad\0path", 11)); }, "Embedded NUL path accepted.");
         rejects([&] { stateio::pathFromText("relative.wav"); }, "Relative saved path accepted.");
-        auto unc = History{}; unc.add(fs::path(L"\\\\wsl.localhost\\ubuntu26-dev\\music\\space \u00e9.wav"));
+        auto unc = History{}; unc.add(fs::path(L"\\\\wsl.localhost\\Ubuntu\\music\\space \u00e9.wav"));
         require(History::parse(unc.serialize(), 10000).current()->path == unc.current()->path, "UNC path round trip failed.");
         log << "PASS history: 10000 retention, branching, repeat cycle, Unicode paths, pruning, corruption bounds\n";
 

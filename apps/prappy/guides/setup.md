@@ -1,10 +1,10 @@
 # Setup
 
-This guide is written for the local repo layout:
+Start at the Prappy repository root. Set `DOTFILES_PRIVATE` to the checkout containing the Windows tooling:
 
 ```text
-C:\Users\Home\projects\prappy\apps\prappy
-C:\Users\Home\projects\dotfiles_private
+.\apps\prappy
+$env:DOTFILES_PRIVATE
 ```
 
 The Prappy repo contains the app. The dotfiles repo contains the reusable
@@ -15,7 +15,7 @@ Windows-native C++ setup scripts.
 Open PowerShell 7 or Windows Terminal:
 
 ```powershell
-cd C:\Users\Home\projects\prappy\apps\prappy
+cd .\apps\prappy
 pwsh scripts\bootstrap.ps1
 ```
 

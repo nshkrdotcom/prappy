@@ -3,7 +3,7 @@
 Prappy is the sample app. The reusable setup lives in:
 
 ```text
-C:\Users\Home\projects\dotfiles_private\windows\bootstrap_windows\native_cpp
+$env:DOTFILES_PRIVATE\windows\bootstrap_windows\native_cpp
 ```
 
 The scripts in this repo call into that shared tooling through
@@ -23,7 +23,7 @@ Regenerating this app from an older template would replace its source and toolin
 For a separate disposable sample, pass an explicit destination:
 
 ```powershell
-cd C:\Users\Home\projects\dotfiles_private
+cd $env:DOTFILES_PRIVATE
 pwsh windows\bootstrap_windows\Initialize-PrappyNativeSample.ps1 -ProjectRoot "$env:TEMP\prappy-sample"
 ```
 
@@ -32,14 +32,15 @@ Do not use template generation as an update command for this monorepo.
 ## Full Dotfiles Setup Path
 
 ```powershell
-cd C:\Users\Home\projects\dotfiles_private
-pwsh windows\bootstrap_windows\Invoke-PrappyNativeSample.ps1 Doctor -ProjectRoot C:\Users\Home\projects\prappy\apps\prappy
+$projectRoot = (Resolve-Path .\apps\prappy).Path
+cd $env:DOTFILES_PRIVATE
+pwsh windows\bootstrap_windows\Invoke-PrappyNativeSample.ps1 Doctor -ProjectRoot $projectRoot
 ```
 
 For screenshot verification through the wrapper:
 
 ```powershell
-pwsh windows\bootstrap_windows\Invoke-PrappyNativeSample.ps1 Run -ProjectRoot C:\Users\Home\projects\prappy\apps\prappy -Visualization ParticleField -SmokeTest -ScreenshotSmoke -Renderer D3D11
+pwsh windows\bootstrap_windows\Invoke-PrappyNativeSample.ps1 Run -ProjectRoot $projectRoot -Visualization ParticleField -SmokeTest -ScreenshotSmoke -Renderer D3D11
 ```
 
 ## If The Tooling Cannot Be Found
@@ -47,7 +48,7 @@ pwsh windows\bootstrap_windows\Invoke-PrappyNativeSample.ps1 Run -ProjectRoot C:
 Set this in the current PowerShell session:
 
 ```powershell
-$env:DOTFILES_PRIVATE = "C:\Users\Home\projects\dotfiles_private"
+$env:DOTFILES_PRIVATE = Read-Host 'Path to the Windows tooling checkout'
 ```
 
 Then rerun the failed Prappy script.

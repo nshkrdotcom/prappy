@@ -192,14 +192,14 @@ Generated codec fixtures are disposable real media, not references claimed to
 have been authored by Apple or a calibrated ReplayGain tagger:
 
 ```powershell
-wsl -d ubuntu26-dev -- python3 /mnt/c/Users/Home/projects/prappy/apps/prappy-player/tests/generate_analysis_fixtures.py /tmp/prappy-analysis-review-fixtures --ffmpeg /home/home/p/g/n/scraper/.venv/lib/python3.12/site-packages/static_ffmpeg/bin/linux/ffmpeg
+wsl -d Ubuntu -- python3 /path/to/prappy/apps/prappy-player/tests/generate_analysis_fixtures.py /tmp/prappy-analysis-review-fixtures --ffmpeg /path/to/scraper/.venv/lib/python3.12/site-packages/static_ffmpeg/bin/linux/ffmpeg
 # Configure under the imported MSVC environment, then build/sign with the normal scripts:
-cmake -S . -B build/Release '-DPRAPPY_ANALYSIS_FIXTURES=//wsl.localhost/ubuntu26-dev/tmp/prappy-analysis-review-fixtures'
+cmake -S . -B build/Release '-DPRAPPY_ANALYSIS_FIXTURES=//wsl.localhost/Ubuntu/tmp/prappy-analysis-review-fixtures'
 ctest --test-dir build/Release --output-on-failure
 ctest --test-dir build/Debug --output-on-failure
 ctest --test-dir build/Debug-Asan --output-on-failure
 # Explicit invocation is also supported:
-& build/Release/prappy_analysis_windows_tests.exe '\\wsl.localhost\ubuntu26-dev\tmp\prappy-analysis-review-fixtures'
+& build/Release/prappy_analysis_windows_tests.exe '\\wsl.localhost\Ubuntu\tmp\prappy-analysis-review-fixtures'
 ```
 
 The codec executable passed all eleven fixtures over WSL UNC. FLAC, MP3, OGG
